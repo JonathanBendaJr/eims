@@ -1,0 +1,495 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlserver"
+  url      = env("DATABASE_URL")
+}
+
+// =============================================
+// USERS & AUTHENTICATION
+// =============================================
+
+model User {
+  id              String    @id @default(uuid())
+  email           String    @unique
+  passwordHash    String
+  fullName        String
+  isActive        Boolean   @default(true)
+  mustChangePass  Boolean   @default(false)
+  lastLoginAt     DateTime?
+  lastLoginIp     String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  deletedAt       DateTime?
+
+  userRoles       UserRole[]
+  auditLogs       AuditLog[]
+  incidents       Incident[]    @relation("AssignedTechnician")
+  incidentNotes   IncidentNote[]
+  refreshTokens   RefreshToken[]
+  teamMemberships TeamMember[]
+
+  @@map("users")
+}
+
+model Team {
+  id          String   @id @default(uuid())
+  name        String   @unique
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  createdBy   String?
+
+  members     TeamMember[]
+  resources   Resource[]
+
+  @@map("teams")
+}
+
+model TeamMember {
+  id       String   @id @default(uuid())
+  teamId   String
+  userId   String
+  role     String   @default("MEMBER")  // LEAD | MEMBER
+  joinedAt DateTime @default(now())
+
+  team     Team   @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  user     User   @relation(fields: [userId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([teamId, userId])
+  @@map("team_members")
+}
+
+model Role {
+  id          String    @id @default(uuid())
+  name        String    @unique
+  description String?
+  isSystem    Boolean   @default(false)
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  userRoles   UserRole[]
+  permissions RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String    @id @default(uuid())
+  module      String
+  action      String
+  description String?
+
+  rolePermissions RolePermission[]
+
+  @@unique([module, action])
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  userId    String
+  roleId    String
+  grantedAt DateTime @default(now())
+  grantedBy String?
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  userId    String
+  token     String   @unique @db.NVarChar(500)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  revokedAt DateTime?
+  ipAddress String?
+  userAgent String?  @db.NVarChar(Max)
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("refresh_tokens")
+}
+
+// =============================================
+// RESOURCES
+// =============================================
+
+model Resource {
+  id                    String   @id @default(uuid())
+  name                  String
+  resourceType          String   // WEB_SERVICE | DATABASE | NETWORK_DEVICE | SERVER
+  description           String?  @db.NVarChar(Max)
+  category              String?
+  responsibleName       String
+  responsibleEmail      String
+  additionalRecipients  String?  @db.NVarChar(Max)
+  criticality           String   @default("MEDIUM")  // CRITICAL | HIGH | MEDIUM | LOW
+  monitoringStatus      Boolean  @default(true)
+  currentStatus         String   @default("UNKNOWN") // UP | DOWN | DEGRADED | MAINTENANCE | UNKNOWN
+  lastCheckedAt         DateTime?
+  lastSuccessAt         DateTime?
+  lastFailureAt         DateTime?
+  lastResponseTime      Int?
+  avgResponseTime       Int?
+  uptimePercentage      Float    @default(100)
+  totalDowntimeSeconds  Int      @default(0)
+  totalChecks           Int      @default(0)
+  totalFailures         Int      @default(0)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  deletedAt             DateTime?
+  createdBy             String?
+
+  teamId                String?
+  statusChangedAt       DateTime?
+
+  monitoringConfig      MonitoringConfig?
+  serviceConfig         ServiceConfig?
+  databaseConfig        DatabaseConfig?
+  networkConfig         NetworkConfig?
+  monitoringChecks      MonitoringCheck[]
+  incidents             Incident[]
+  maintenanceWindows    MaintenanceWindow[]
+  team                  Team?             @relation(fields: [teamId], references: [id], onDelete: SetNull, onUpdate: NoAction)
+
+  @@index([resourceType])
+  @@index([currentStatus])
+  @@index([monitoringStatus])
+  @@map("resources")
+}
+
+model ServiceConfig {
+  id                    String   @id @default(uuid())
+  resourceId            String   @unique
+  url                   String   @db.NVarChar(Max)
+  httpMethod            String   @default("GET")
+  expectedStatusCode    Int      @default(200)
+  requestTimeout        Int      @default(30)
+  customHeaders         String?  @db.NVarChar(Max)
+  authType              String?
+  authCredentials       String?  @db.NVarChar(Max)
+  expectedResponseText  String?  @db.NVarChar(Max)
+  checkSsl              Boolean  @default(true)
+  verifySsl             Boolean  @default(true)
+  requestBody           String?  @db.NVarChar(Max)
+  followRedirects       Boolean  @default(true)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  resource              Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@map("service_configurations")
+}
+
+model DatabaseConfig {
+  id                 String   @id @default(uuid())
+  resourceId         String   @unique
+  dbType             String   // MSSQL | MYSQL | POSTGRESQL | ORACLE
+  hostname           String
+  port               Int
+  databaseName       String
+  username           String
+  passwordEncrypted  String   @db.NVarChar(Max)
+  passwordIv         String
+  passwordTag        String
+  connectionTimeout  Int      @default(30)
+  extraOptions       String?  @db.NVarChar(Max)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  resource           Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@map("database_configurations")
+}
+
+model NetworkConfig {
+  id               String   @id @default(uuid())
+  resourceId       String   @unique
+  deviceType       String   @default("GENERIC") // GENERIC | ROUTER | SWITCH | POE_SWITCH | FIREWALL | PHYSICAL_SERVER | VIRTUAL_SERVER
+  hostname         String
+  ipAddress        String?
+  protocol         String   @default("PING") // PING | TCP | DNS | HTTP | HTTPS | SNMP | SSH
+  port             Int?
+  ports            String?  @db.NVarChar(Max)
+  dnsExpected      String?
+  // SNMP
+  snmpVersion      String?  // v1 | v2c
+  snmpCommunity    String?
+  snmpPort         Int?
+  snmpOids         String?  @db.NVarChar(Max)
+  // SSH
+  sshPort          Int?
+  sshUsername      String?
+  sshPasswordEncrypted String? @db.NVarChar(500)
+  sshPasswordIv    String?
+  sshPasswordTag   String?
+  sshCommand       String?
+  sshOs            String?  // LINUX | WINDOWS
+  cpuAlertThreshold     Int?
+  memoryAlertThreshold  Int?
+  storageAlertThreshold Int?
+  // SSH Jump Host (bastion)
+  jumpHost         String?  // hostname/IP of the bastion/jump server
+  jumpPort         Int?     // default 22
+  jumpUsername     String?
+  jumpPasswordEncrypted String? @db.NVarChar(500)
+  jumpPasswordIv   String?
+  jumpPasswordTag  String?
+  jumpOs           String?  // LINUX | WINDOWS
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  resource         Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@map("network_configurations")
+}
+
+model MonitoringConfig {
+  id                    String    @id @default(uuid())
+  resourceId            String    @unique
+  interval              Int       @default(5)
+  retryAttempts         Int       @default(3)
+  retryInterval         Int       @default(30)
+  connectionTimeout     Int       @default(30)
+  failureThreshold      Int       @default(1)
+  recoveryThreshold     Int       @default(1)
+  notificationDelay     Int       @default(0)
+  monitoringStartTime   String?
+  monitoringEndTime     String?
+  monitorWeekends       Boolean   @default(true)
+  monitorBusinessHours  Boolean   @default(false)
+  reminderInterval      Int       @default(60)
+  nextCheckAt           DateTime?
+  lastScheduledAt       DateTime?
+  isLocked              Boolean   @default(false)
+  lockedAt              DateTime?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  resource              Resource  @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@map("monitoring_configurations")
+}
+
+// =============================================
+// MONITORING CHECKS
+// =============================================
+
+model MonitoringCheck {
+  id               String   @id @default(uuid())
+  resourceId       String
+  status           String   // UP | DOWN | DEGRADED
+  responseTime     Int?
+  statusCode       Int?
+  errorCode        String?
+  errorMessage     String?  @db.NVarChar(Max)
+  technicalDetails String?  @db.NVarChar(Max)
+  attemptNumber    Int      @default(1)
+  isRetry          Boolean  @default(false)
+  checkedAt        DateTime @default(now())
+
+  resource         Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@index([resourceId, checkedAt])
+  @@index([checkedAt])
+  @@map("monitoring_checks")
+}
+
+// =============================================
+// INCIDENTS
+// =============================================
+
+model Incident {
+  id                   String   @id @default(uuid())
+  incidentNumber       String   @unique
+  resourceId           String
+  title                String
+  description          String?  @db.NVarChar(Max)
+  severity             String   @default("MEDIUM")  // CRITICAL | HIGH | MEDIUM | LOW
+  status               String   @default("OPEN")    // OPEN | ACKNOWLEDGED | INVESTIGATING | RESOLVED | CLOSED
+  detectedAt           DateTime @default(now())
+  acknowledgedAt       DateTime?
+  resolvedAt           DateTime?
+  closedAt             DateTime?
+  errorCode            String?
+  errorMessage         String?  @db.NVarChar(Max)
+  technicalDetails     String?  @db.NVarChar(Max)
+  responsibleName      String
+  responsibleEmail     String
+  assignedTechId       String?
+  failedAttempts       Int      @default(0)
+  totalDowntimeSeconds Int      @default(0)
+  resolutionNotes      String?  @db.NVarChar(Max)
+  escalatedAt          DateTime?
+  notificationSentAt   DateTime?
+  recoverySentAt       DateTime?
+  lastReminderAt       DateTime?
+  createdAt            DateTime @default(now())
+  updatedAt            DateTime @updatedAt
+
+  resource             Resource      @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  assignedTech         User?         @relation("AssignedTechnician", fields: [assignedTechId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  notes                IncidentNote[]
+
+  @@index([resourceId])
+  @@index([status])
+  @@index([detectedAt])
+  @@map("monitoring_incidents")
+}
+
+model IncidentNote {
+  id         String   @id @default(uuid())
+  incidentId String
+  userId     String
+  note       String   @db.NVarChar(Max)
+  createdAt  DateTime @default(now())
+
+  incident   Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  user       User     @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@map("incident_notes")
+}
+
+// =============================================
+// NOTIFICATIONS
+// =============================================
+
+model EmailConfig {
+  id                 String    @id @default(uuid())
+  smtpHost           String
+  smtpPort           Int       @default(587)
+  smtpSecure         Boolean   @default(false)
+  smtpUser           String?
+  smtpPassEncrypted  String?   @db.NVarChar(Max)
+  smtpPassIv         String?
+  smtpPassTag        String?
+  fromEmail          String
+  fromName           String    @default("EIMS Monitoring")
+  defaultCc          String?   @db.NVarChar(Max)
+  defaultBcc         String?   @db.NVarChar(Max)
+  isActive           Boolean   @default(true)
+  testedAt           DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@map("email_configurations")
+}
+
+model NotificationLog {
+  id             String   @id @default(uuid())
+  incidentId     String?
+  resourceId     String?
+  recipientEmail String
+  subject        String   @db.NVarChar(Max)
+  bodyPreview    String?  @db.NVarChar(Max)
+  notifType      String   // FAILURE | RECOVERY | REMINDER | TEST
+  status         String   @default("PENDING") // PENDING | SENT | FAILED
+  sentAt         DateTime?
+  failedAt       DateTime?
+  errorMessage   String?  @db.NVarChar(Max)
+  retryCount     Int      @default(0)
+  createdAt      DateTime @default(now())
+
+  @@index([incidentId])
+  @@index([status])
+  @@map("notification_logs")
+}
+
+// =============================================
+// MAINTENANCE WINDOWS
+// =============================================
+
+model MaintenanceWindow {
+  id          String    @id @default(uuid())
+  resourceId  String?
+  title       String
+  description String?   @db.NVarChar(Max)
+  startTime   DateTime
+  endTime     DateTime
+  isActive    Boolean   @default(true)
+  createdBy   String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  resource    Resource? @relation(fields: [resourceId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@map("maintenance_windows")
+}
+
+// =============================================
+// AUDIT LOGS
+// =============================================
+
+model AuditLog {
+  id            String   @id @default(uuid())
+  userId        String?
+  userEmail     String?
+  action        String
+  module        String
+  resourceId    String?
+  resourceName  String?
+  ipAddress     String?
+  userAgent     String?  @db.NVarChar(Max)
+  previousValue String?  @db.NVarChar(Max)
+  newValue      String?  @db.NVarChar(Max)
+  metadata      String?  @db.NVarChar(Max)
+  createdAt     DateTime @default(now())
+
+  user          User?    @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@index([userId])
+  @@index([module])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// =============================================
+// SYSTEM SETTINGS
+// =============================================
+
+model SystemSetting {
+  id        String   @id @default(uuid())
+  key       String   @unique
+  value     String   @db.NVarChar(Max)
+  type      String   @default("string")
+  category  String   @default("general")
+  updatedBy String?
+  updatedAt DateTime @updatedAt
+
+  @@map("system_settings")
+}
+
+model ScheduledReport {
+  id         String    @id @default(uuid())
+  name       String
+  reportType String
+  schedule   String
+  format     String    @default("pdf")
+  recipients String    @db.NVarChar(Max)
+  isActive   Boolean   @default(true)
+  lastRunAt  DateTime?
+  nextRunAt  DateTime?
+  createdBy  String?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@map("scheduled_reports")
+}

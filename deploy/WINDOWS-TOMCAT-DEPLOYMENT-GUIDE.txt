@@ -1,0 +1,491 @@
+===========================================================================
+  EIMS – Enterprise Infrastructure Monitoring System
+  Windows Server Deployment Guide
+  Tomcat 9 + Node.js PM2 + Nginx
+===========================================================================
+
+ARCHITECTURE
+------------
+  Client Browser
+       |
+  [ Nginx :80/:443 ]  <-- Windows Service (NSSM), public entry point
+       |
+       +-- /api/*, /ws  -->  Node.js PM2 :3001  (backend REST API + WebSocket)
+       +-- /*           -->  Tomcat :8080/eims/  (React SPA packaged as WAR)
+
+  Component roles:
+    Nginx        : reverse proxy, TLS termination, security headers
+    Tomcat 9     : serves the React frontend packaged as eims.war
+    Node.js PM2  : runs the TypeScript backend API on port 3001
+    PM2          : Node.js process manager (auto-restart, Windows Service)
+
+  WHY this split:
+    Tomcat is a Java Servlet Container and cannot run Node.js directly.
+    Nginx routes browser requests to the right backend based on the URL path.
+
+
+FILES CREATED/USED BY THIS GUIDE
+----------------------------------
+  deploy\02-deploy-windows-tomcat.ps1    -- main deploy script (run this)
+  deploy\nginx-windows-tomcat.conf       -- Nginx config for Tomcat architecture
+  deploy\WEB-INF\web.xml                 -- Tomcat SPA routing descriptor
+  deploy\.env.production.example         -- template for production secrets
+  backend\ecosystem.config.cjs           -- PM2 process configuration
+
+
+===========================================================================
+STEP 1 – INSTALL JAVA JDK 11 (required by Tomcat)
+===========================================================================
+
+Open PowerShell as Administrator, then run:
+
+  Option A – via Chocolatey (recommended if Chocolatey is installed):
+
+    choco install temurin11 -y
+    java -version
+
+  Option B – manual install:
+    1. Download Eclipse Temurin 11 from: https://adoptium.net
+    2. Run the installer (choose "Add to PATH" and "Set JAVA_HOME")
+    3. Verify in a new PowerShell window:
+         java -version
+
+  After installing, verify JAVA_HOME is set:
+
+    [System.Environment]::GetEnvironmentVariable('JAVA_HOME', 'Machine')
+
+  If it is blank, set it manually (adjust path to match your install):
+
+    $javaHome = (Resolve-Path "C:\Program Files\Eclipse Adoptium\jdk-11*").Path
+    [System.Environment]::SetEnvironmentVariable('JAVA_HOME', $javaHome, 'Machine')
+    [System.Environment]::SetEnvironmentVariable(
+        'PATH',
+        "$javaHome\bin;" + [System.Environment]::GetEnvironmentVariable('PATH','Machine'),
+        'Machine'
+    )
+
+
+===========================================================================
+STEP 2 – INSTALL TOMCAT 9
+===========================================================================
+
+  Option A – via Chocolatey:
+
+    choco install tomcat -y
+    # Note the install directory printed at the end, e.g.:
+    #   C:\Program Files\Apache Software Foundation\Tomcat 9.0
+
+  Option B – manual install:
+    1. Go to: https://tomcat.apache.org/download-90.cgi
+    2. Under "Binary Distributions" > "Core" download the
+       "Windows Service Installer" (.exe)
+    3. Run the installer. Default path:
+       C:\Program Files\Apache Software Foundation\Tomcat 9.0
+
+  AFTER INSTALLATION – restrict Tomcat to listen on 127.0.0.1 only
+  (this prevents direct public access; Nginx is the only public entry point)
+
+    Open: C:\Program Files\Apache Software Foundation\Tomcat 9.0\conf\server.xml
+    Find the line that starts with:
+      <Connector port="8080" protocol="HTTP/1.1"
+    Add address="127.0.0.1" to that line so it reads:
+      <Connector port="8080" protocol="HTTP/1.1"
+                 address="127.0.0.1"
+                 connectionTimeout="20000"
+                 redirectPort="8443" />
+
+  AFTER INSTALLATION – remove default Tomcat apps (security):
+
+    $webapps = "C:\Program Files\Apache Software Foundation\Tomcat 9.0\webapps"
+    Remove-Item "$webapps\ROOT"         -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item "$webapps\examples"     -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item "$webapps\docs"         -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item "$webapps\manager"      -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item "$webapps\host-manager" -Recurse -Force -ErrorAction SilentlyContinue
+
+  Set Tomcat to start automatically and start it now:
+
+    Set-Service -Name 'Tomcat9' -StartupType Automatic
+    Start-Service 'Tomcat9'
+    Get-Service  'Tomcat9'
+    # Expected output: Status = Running
+
+  Verify Tomcat is responding (expect 404 since ROOT was removed – that is correct):
+
+    Invoke-WebRequest http://localhost:8080 -UseBasicParsing
+
+
+===========================================================================
+STEP 3 – INSTALL NODE.JS AND PM2
+===========================================================================
+
+  Skip this step if Node.js 20 and PM2 are already installed.
+
+  Install Node.js 20 LTS:
+
+    choco install nodejs-lts --version=20.19.4 -y
+
+  Reload PATH in the current shell after installing:
+
+    $env:PATH = [System.Environment]::GetEnvironmentVariable('PATH','Machine') + ';' +
+                [System.Environment]::GetEnvironmentVariable('PATH','User')
+
+  Install PM2 and PM2 Windows Service helper globally:
+
+    npm install -g pm2 pm2-windows-service
+
+  Verify:
+
+    node --version    # should print v20.x.x
+    npm --version
+    pm2 --version
+
+
+===========================================================================
+STEP 4 – INSTALL NGINX
+===========================================================================
+
+  Skip this step if Nginx is already installed at C:\nginx.
+
+  Download and extract Nginx:
+
+    $ver = "1.26.2"
+    $url = "https://nginx.org/download/nginx-$ver.zip"
+    $zip = "C:\nginx-$ver.zip"
+    Invoke-WebRequest $url -OutFile $zip
+    Expand-Archive $zip -DestinationPath "C:\" -Force
+    Rename-Item "C:\nginx-$ver" "C:\nginx"
+    Remove-Item $zip
+
+  Install NSSM (Non-Sucking Service Manager) to run Nginx as a Windows Service:
+
+    choco install nssm -y
+
+  Register Nginx as a Windows Service:
+
+    nssm install nginx "C:\nginx\nginx.exe"
+    nssm set nginx AppDirectory C:\nginx
+    Set-Service -Name 'nginx' -StartupType Automatic
+
+  NOTE: Do not start Nginx yet – the config will be set during Step 7.
+
+
+===========================================================================
+STEP 5 – PREPARE THE PRODUCTION .ENV FILE
+===========================================================================
+
+  Create the production secrets file from the example template:
+
+    New-Item -ItemType Directory -Path 'C:\eims\backend' -Force | Out-Null
+    Copy-Item "C:\source\eims\deploy\.env.production.example" `
+              "C:\eims\backend\.env"
+
+  Open it and fill in every CHANGE_ME value:
+
+    notepad "C:\eims\backend\.env"
+
+  Values you must set:
+
+    DATABASE_URL          SQL Server connection string, e.g.:
+                          sqlserver://HOST:1433;database=EIMS_DB;user=sa;password=XXX;
+                          trustServerCertificate=true
+
+    JWT_SECRET            At least 64 random characters (keep secret)
+    JWT_REFRESH_SECRET    Different 64+ random characters (keep secret)
+    ENCRYPTION_KEY        Exactly 64 hex characters = 32 bytes
+
+    SMTP_HOST             Your email relay server
+    SMTP_PORT             Usually 587 (STARTTLS) or 465 (SSL)
+    SMTP_USER             SMTP authentication username
+    SMTP_PASS             SMTP authentication password
+    SMTP_FROM             Sender address, e.g. noreply@your-org.gov.lr
+
+    APP_URL               http://YOUR-SERVER-IP  (or https://your-domain after TLS)
+    FRONTEND_URL          Same as APP_URL
+
+  Generate secure random secrets (run this for each secret):
+
+    node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
+
+  After saving, verify the file is not world-readable:
+
+    icacls "C:\eims\backend\.env"
+    # The deploy script will lock it down automatically.
+
+
+===========================================================================
+STEP 6 – RUN THE DEPLOY SCRIPT
+===========================================================================
+
+  This single script builds everything and starts all services.
+  Run it from PowerShell as Administrator:
+
+    cd C:\source\eims
+    .\deploy\02-deploy-windows-tomcat.ps1
+
+  If your Tomcat is installed in a non-default location, pass the path:
+
+    .\deploy\02-deploy-windows-tomcat.ps1 `
+        -TomcatWebapps "C:\tomcat9\webapps" `
+        -SourceRoot "C:\source\eims" `
+        -EnvFile "C:\eims\backend\.env"
+
+  What the script does (in order):
+    1.  Checks all prerequisites are present
+    2.  Runs: npm ci && npm run build  in frontend/
+    3.  Copies WEB-INF\web.xml into dist\ (enables SPA routing in Tomcat)
+    4.  Zips dist\ into eims.war and copies it to Tomcat webapps\
+    5.  Removes the temporary WEB-INF from dist\ (cleanup)
+    6.  Runs: npm ci && npm run build  in backend/
+    7.  Rsyncs built backend to C:\eims\backend\
+    8.  Installs production npm dependencies in C:\eims\backend\
+    9.  Copies .env to C:\eims\backend\.env with restricted permissions
+    10. Runs Prisma database migrations
+    11. Copies nginx-windows-tomcat.conf to C:\nginx\conf\nginx.conf
+    12. Tests Nginx config syntax and reloads / starts Nginx
+    13. Starts or zero-downtime reloads PM2 eims-backend
+    14. Restarts Tomcat so it auto-unpacks eims.war
+
+  On subsequent deployments (updates), just re-run the same command.
+  PM2 uses zero-downtime reload, so the API stays up during updates.
+
+
+===========================================================================
+STEP 7 – SET PM2 TO AUTO-START ON WINDOWS REBOOT
+===========================================================================
+
+  Run once after the first successful deployment:
+
+    # Install PM2 as a Windows Service
+    pm2-service-install -n PM2
+
+    # Set to auto-start
+    Set-Service -Name 'PM2' -StartupType Automatic
+    Start-Service 'PM2'
+
+    # Save the current PM2 process list so it restores on reboot
+    pm2 save
+
+  Verify the PM2 service is running:
+
+    Get-Service PM2
+
+
+===========================================================================
+STEP 8 – VERIFY THE FULL DEPLOYMENT
+===========================================================================
+
+  Check all services are running:
+
+    Get-Service nginx, Tomcat9, PM2
+
+  Check PM2 process status:
+
+    pm2 list
+    # eims-backend should show status: online
+
+  Test the API (should return JSON):
+
+    Invoke-WebRequest http://localhost/api/health -UseBasicParsing
+
+  Test the frontend via Nginx -> Tomcat (should return HTML):
+
+    Invoke-WebRequest http://localhost/ -UseBasicParsing
+
+  Test Tomcat directly (internal check, should return HTML):
+
+    Invoke-WebRequest http://localhost:8080/eims/ -UseBasicParsing
+
+  Open in a browser on the server or from the network:
+
+    http://YOUR-SERVER-IP/
+
+
+===========================================================================
+PORT REFERENCE
+===========================================================================
+
+  Port 80 / 443   Nginx        Public (browsers connect here)
+  Port 8080       Tomcat       Internal only (127.0.0.1) – not publicly accessible
+  Port 3001       Node.js PM2  Internal only (127.0.0.1) – not publicly accessible
+
+  Windows Firewall: only ports 80 and 443 need to be open externally.
+  Ports 8080 and 3001 must NOT be opened in the firewall.
+
+
+===========================================================================
+MANAGEMENT COMMANDS (day-to-day operations)
+===========================================================================
+
+  SERVICES
+  ---------
+    # Start / stop / restart any service
+    Start-Service   nginx
+    Stop-Service    nginx
+    Restart-Service nginx
+
+    Start-Service   Tomcat9
+    Stop-Service    Tomcat9
+    Restart-Service Tomcat9
+
+    Start-Service   PM2
+    Restart-Service PM2
+
+  NGINX
+  ------
+    # Test config syntax (run from anywhere)
+    C:\nginx\nginx.exe -t
+
+    # Reload config without dropping connections
+    C:\nginx\nginx.exe -s reload
+
+    # View access and error logs
+    Get-Content C:\nginx\logs\access.log -Tail 50
+    Get-Content C:\nginx\logs\error.log  -Tail 50
+
+  PM2 / NODE.JS BACKEND
+  ----------------------
+    pm2 list                      # all processes and their status
+    pm2 logs eims-backend         # live log output
+    pm2 logs eims-backend --err   # error log only
+    pm2 logs eims-backend --lines 100  # last 100 lines
+    pm2 restart eims-backend      # hard restart (brief downtime)
+    pm2 reload  eims-backend      # zero-downtime reload (preferred)
+    pm2 stop    eims-backend
+    pm2 start   eims-backend
+    pm2 monit                     # real-time CPU / memory monitor
+
+  TOMCAT
+  -------
+    # View Tomcat logs
+    $logs = "C:\Program Files\Apache Software Foundation\Tomcat 9.0\logs"
+    Get-Content "$logs\catalina.$(Get-Date -f yyyy-MM-dd).log" -Tail 50
+    Get-Content "$logs\localhost.$(Get-Date -f yyyy-MM-dd).log" -Tail 50
+
+    # Check deployed webapps
+    ls "C:\Program Files\Apache Software Foundation\Tomcat 9.0\webapps\"
+    # You should see eims.war and an eims\ folder (the unpacked WAR)
+
+
+===========================================================================
+CONFIGURING HTTPS / TLS (OPTIONAL BUT RECOMMENDED)
+===========================================================================
+
+  Step 1 – Generate or obtain a certificate
+
+    Self-signed (for testing / internal networks):
+
+      $cert = New-SelfSignedCertificate `
+          -DnsName "eims.your-org.gov.lr" `
+          -CertStoreLocation "cert:\LocalMachine\My" `
+          -NotAfter (Get-Date).AddYears(2)
+
+      # Export to PEM format for Nginx
+      New-Item -ItemType Directory -Path C:\nginx\ssl -Force | Out-Null
+      $pwd = ConvertTo-SecureString "export-password" -AsPlainText -Force
+      Export-PfxCertificate -Cert $cert -FilePath C:\nginx\ssl\eims.pfx -Password $pwd
+
+      # Convert PFX to PEM (requires OpenSSL – install via choco)
+      choco install openssl -y
+      openssl pkcs12 -in C:\nginx\ssl\eims.pfx -nokeys -out C:\nginx\ssl\eims.crt -passin pass:export-password
+      openssl pkcs12 -in C:\nginx\ssl\eims.pfx -nocerts -nodes -out C:\nginx\ssl\eims.key -passin pass:export-password
+
+    Organisation CA / commercial cert:
+      Place the .crt and .key files in C:\nginx\ssl\
+
+  Step 2 – Uncomment the HTTPS server block in nginx-windows-tomcat.conf
+    Open: C:\nginx\conf\nginx.conf
+    Uncomment the entire "# server { listen 443 ssl;" block at the bottom.
+    Set the correct paths to your .crt and .key files.
+
+  Step 3 – Uncomment the HTTP -> HTTPS redirect
+    In the HTTP server block, uncomment:
+      return 301 https://$host$request_uri;
+    And comment out (or remove) all the proxy location blocks below it.
+
+  Step 4 – Reload Nginx
+    C:\nginx\nginx.exe -t
+    C:\nginx\nginx.exe -s reload
+
+  Step 5 – Update the backend .env
+    Set APP_URL=https://eims.your-org.gov.lr
+    Then re-run the deploy script to pick up the change.
+
+
+===========================================================================
+TROUBLESHOOTING
+===========================================================================
+
+  SYMPTOM: Browser shows "502 Bad Gateway" for all pages
+  FIX: Tomcat is not running
+    Get-Service Tomcat9
+    Start-Service Tomcat9
+    # Check Tomcat logs for startup errors:
+    Get-Content "C:\Program Files\Apache Software Foundation\Tomcat 9.0\logs\catalina.$(Get-Date -f yyyy-MM-dd).log" -Tail 50
+
+  SYMPTOM: Browser shows "502 Bad Gateway" only for /api/ routes
+  FIX: PM2 backend is not running
+    pm2 list
+    pm2 start eims-backend
+    pm2 logs eims-backend --err
+
+  SYMPTOM: Tomcat is running but http://localhost:8080/eims/ returns 404
+  FIX: eims.war has not been unpacked yet
+    # Wait 15 seconds then check if the folder exists:
+    ls "C:\Program Files\Apache Software Foundation\Tomcat 9.0\webapps\eims"
+    # If still missing, restart Tomcat:
+    Restart-Service Tomcat9
+
+  SYMPTOM: React app loads but refreshing any page (e.g. /dashboard) gives 404
+  FIX: web.xml SPA fallback is not in the WAR
+    # Verify WEB-INF\web.xml exists in source:
+    Test-Path "C:\source\eims\deploy\WEB-INF\web.xml"
+    # Re-run the deploy script to rebuild the WAR with web.xml included
+
+  SYMPTOM: PM2 command not found in PowerShell
+  FIX: npm global bin not in PATH
+    $env:PATH = "$env:APPDATA\npm;$env:PATH"
+    pm2 --version
+
+  SYMPTOM: Deploy script fails at "Prisma migration"
+  FIX: DATABASE_URL is wrong or database server unreachable
+    # Check the value in .env:
+    Get-Content C:\eims\backend\.env | Select-String DATABASE_URL
+    # Test network connectivity to the database server:
+    Test-NetConnection -ComputerName YOUR-DB-SERVER -Port 1433
+
+  SYMPTOM: Nginx fails to start (config test fails)
+  FIX: Config syntax error
+    C:\nginx\nginx.exe -t
+    # Read the error message and fix the line indicated in nginx.conf
+
+  SYMPTOM: Nginx starts but returns 502 for static pages
+  FIX: Tomcat is not listening on port 8080
+    # Test Tomcat directly:
+    Invoke-WebRequest http://127.0.0.1:8080/eims/ -UseBasicParsing
+    # If that fails, start Tomcat:
+    Start-Service Tomcat9
+
+  SYMPTOM: Port conflict – something else is using port 80 or 8080
+  FIX: Find and stop the conflicting process
+    netstat -ano | findstr ":80 "
+    netstat -ano | findstr ":8080"
+    # Note the PID, then:
+    Get-Process -Id <PID>
+    Stop-Process -Id <PID>  # if safe to stop
+
+===========================================================================
+QUICK REFERENCE – RE-DEPLOY AFTER AN UPDATE
+===========================================================================
+
+  1. Pull latest code (if using git):
+       cd C:\source\eims
+       git pull
+
+  2. Run the deploy script:
+       .\deploy\02-deploy-windows-tomcat.ps1
+
+  That's it. The script handles build, WAR packaging, Tomcat reload,
+  Prisma migrations, and PM2 zero-downtime reload automatically.
+
+===========================================================================

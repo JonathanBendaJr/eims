@@ -1,0 +1,119 @@
+@import "tailwindcss";
+
+/* Class-based dark mode for Tailwind v4 */
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --sidebar-width: 260px;
+    --header-height: 64px;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, sans-serif;
+    background-color: #f1f5f9;
+    color: #1e293b;
+    margin: 0;
+    padding: 0;
+    transition: background-color 0.2s ease, color 0.2s ease;
+  }
+
+  html.dark body {
+    background-color: #0f172a;
+    color: #f1f5f9;
+  }
+}
+
+/* ── Dark mode: component-level overrides ─────────────────────────────────
+   These cover page components that use inline bg-white / text-slate-* without
+   dark: variants. Specificity of `html.dark .class` (0,2,1) beats the Tailwind
+   utility (0,1,0) so no !important is needed.
+   ─────────────────────────────────────────────────────────────────────────── */
+
+/* White containers → dark card surface */
+html.dark .bg-white         { background-color: #1e293b; }
+
+/* Borders */
+html.dark .border-slate-200 { border-color: #334155; }
+html.dark .border-slate-100 { border-color: #1e293b; }
+html.dark .border-slate-300 { border-color: #475569; }
+
+/* Dividers inside dark containers */
+html.dark .divide-slate-50  > * + * { border-color: #1e293b; }
+html.dark .divide-slate-100 > * + * { border-color: #1e293b; }
+
+/* Subtle backgrounds */
+html.dark .bg-slate-50  { background-color: #0f172a; }
+html.dark .bg-slate-100 { background-color: #1e293b; }
+
+/* Hover states on dark cards */
+html.dark .hover\:bg-slate-50:hover  { background-color: #0f172a; }
+html.dark .hover\:bg-slate-100:hover { background-color: #1e293b; }
+
+/* Text — flip dark shades to light so they read on dark surfaces */
+html.dark .text-slate-800 { color: #f1f5f9; }
+html.dark .text-slate-700 { color: #e2e8f0; }
+html.dark .text-slate-600 { color: #cbd5e1; }
+
+/* ── Dark mode: form controls ──────────────────────────────────────────────
+   Inputs inherit body color (#f1f5f9) which is white — invisible on a white
+   input background. Force explicit dark-mode colors.
+   ─────────────────────────────────────────────────────────────────────────── */
+html.dark input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not([type="file"]),
+html.dark select,
+html.dark textarea {
+  color: #f1f5f9;
+  background-color: #0f172a;
+  border-color: #475569;
+}
+html.dark input::placeholder,
+html.dark textarea::placeholder {
+  color: #64748b;
+}
+/* Keep focus ring visible */
+html.dark input:focus,
+html.dark select:focus,
+html.dark textarea:focus {
+  border-color: #3b82f6;
+  outline: none;
+}
+
+/* ── Dark mode: shadow softening on dark surfaces ──────────────────────── */
+html.dark .shadow-sm { box-shadow: 0 1px 3px 0 rgba(0,0,0,.4); }
+
+/* Scrollbar — light */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: #f1f5f9; }
+::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+
+/* Scrollbar — dark */
+html.dark ::-webkit-scrollbar-track { background: #1e293b; }
+html.dark ::-webkit-scrollbar-thumb { background: #475569; }
+html.dark ::-webkit-scrollbar-thumb:hover { background: #64748b; }
+
+/* Status pulse animation */
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.4; }
+}
+.status-pulse { animation: pulse-dot 2s cubic-bezier(0.4, 0, 0.6, 1) infinite; }
+
+/* Loading shimmer */
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+.shimmer {
+  background: linear-gradient(90deg, #e2e8f0 25%, #f8fafc 50%, #e2e8f0 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.5s infinite;
+}
+html.dark .shimmer {
+  background: linear-gradient(90deg, #1e293b 25%, #334155 50%, #1e293b 75%);
+  background-size: 200% 100%;
+}

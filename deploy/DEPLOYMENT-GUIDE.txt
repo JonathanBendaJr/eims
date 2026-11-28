@@ -1,0 +1,217 @@
+===========================================================================
+  EIMS – Enterprise Infrastructure Monitoring System
+  Deployment Guide – Oracle Linux 8/9  (Tomcat 9 + Apache httpd + Node.js/PM2)
+===========================================================================
+
+ARCHITECTURE
+------------
+  Client Browser
+       |
+  [ Apache httpd :80/:443 ]  <-- public entry point
+       |
+       +-- /api/*  -->  [ Node.js PM2 :3001 ]   <-- REST API (backend)
+       +-- /ws     -->  [ Node.js PM2 :3001 ]   <-- WebSocket (Socket.IO)
+       +-- /*      -->  [ Tomcat :8080/eims/ ]   <-- React SPA (WAR)
+
+  Component roles:
+    Apache httpd  : reverse proxy, TLS termination, security headers
+    Tomcat 9      : serves the React SPA packaged as eims.war
+    Node.js PM2   : runs the TypeScript backend API on port 3001
+    PM2           : process manager (auto-restart, systemd integration)
+
+  WHY this split:
+    Tomcat is a Java Servlet Container and cannot execute Node.js directly.
+    Apache httpd (mod_proxy) routes browser requests to the right backend.
+
+
+DIRECTORY LAYOUT (on server)
+------------------------------
+  /opt/eims/
+  └── backend/              <-- compiled Node.js backend
+      ├── dist/             <-- TypeScript compiled output
+      ├── prisma/           <-- migration files
+      ├── node_modules/
+      ├── ecosystem.config.cjs
+      ├── .env              <-- production secrets (chmod 600)
+      └── logs/             <-- PM2 log files
+
+  Tomcat webapps:
+    /var/lib/tomcat/webapps/eims/   <-- unpacked React SPA (auto-deployed from eims.war)
+
+  Source code (where you copy/clone the repo):
+    Any directory (the scripts auto-detect location from $0)
+
+
+STEP 0 – PREPARE THE SERVER
+-----------------------------
+1. Copy (or git clone) the EIMS source to the server.
+
+   Via rsync from your dev machine:
+     rsync -av --exclude node_modules --exclude '*/dist' \
+       ./eims/ oracle-server:/opt/eims/source/
+
+   Via git on the server:
+     sudo dnf install -y git
+     git clone https://your-repo-url /opt/eims/source
+
+2. Create the production .env file:
+
+     cp /opt/eims/source/deploy/.env.production.example /opt/eims/backend/.env
+     nano /opt/eims/backend/.env
+
+   Required values (search CHANGE_ME):
+     DATABASE_URL       – database connection string
+     JWT_SECRET         – at least 64 random characters
+     JWT_REFRESH_SECRET – different 64+ random characters
+     ENCRYPTION_KEY     – exactly 64 hex characters (32 bytes)
+     SMTP_*             – email relay settings
+
+   Generate secure secrets:
+     node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
+
+
+STEP 1 – INSTALL PREREQUISITES
+--------------------------------
+Run once on a fresh server:
+
+  cd /opt/eims/source
+  sudo bash deploy/01-install-prerequisites.sh
+
+Installs: Node.js 20, Java 11, Tomcat 9, Apache httpd, PM2, zip.
+Opens firewall ports 80/443. Configures SELinux booleans.
+
+
+STEP 2 – DEPLOY THE APPLICATION
+---------------------------------
+Run for every update/release:
+
+  cd /opt/eims/source
+  sudo bash deploy/02-deploy.sh
+
+The script:
+  1.  Builds the React frontend  (npm run build)
+  2.  Packages dist/ as eims.war and deploys to Tomcat webapps/
+  3.  Compiles the TypeScript backend
+  4.  Syncs backend build to /opt/eims/backend/
+  5.  Installs production npm dependencies
+  6.  Copies .env to /opt/eims/backend/.env (chmod 600)
+  7.  Runs Prisma database migrations
+  8.  Deploys httpd-eims.conf to /etc/httpd/conf.d/eims.conf
+  9.  Starts or zero-downtime reloads the backend via PM2
+  10. Reloads Tomcat (WAR auto-deployment)
+
+Override paths if needed:
+  sudo TOMCAT_WEBAPPS=/opt/tomcat/webapps \
+       SOURCE_ROOT=/opt/eims/source       \
+       ENV_FILE=/opt/eims/backend/.env    \
+       bash deploy/02-deploy.sh
+
+
+VERIFY THE DEPLOYMENT
+----------------------
+  # Service status
+  systemctl status httpd
+  systemctl status tomcat
+  pm2 list
+  pm2 logs eims-backend --lines 50
+
+  # Health and connectivity checks
+  curl http://localhost/api/health        # API via httpd proxy
+  curl -I http://localhost/               # React SPA via Tomcat
+
+  # Tomcat direct (should return eims app)
+  curl -I http://localhost:8080/eims/
+
+
+MANAGING SERVICES
+------------------
+  # Apache httpd
+  systemctl start|stop|restart|reload httpd
+  httpd -t                              # test config syntax
+
+  # Tomcat
+  systemctl start|stop|restart tomcat
+  tail -f /var/log/tomcat/catalina.out  # Tomcat logs
+
+  # PM2 / Node.js backend
+  pm2 list                              # all processes
+  pm2 logs eims-backend                 # live logs
+  pm2 logs eims-backend --err           # errors only
+  pm2 restart eims-backend              # hard restart
+  pm2 reload  eims-backend              # zero-downtime reload
+  pm2 monit                             # real-time monitor
+
+  # View logs
+  tail -f /var/log/httpd/eims-access.log
+  tail -f /var/log/httpd/eims-error.log
+  tail -f /opt/eims/backend/logs/pm2-error.log
+
+
+CONFIGURING HTTPS / TLS
+-------------------------
+Option A – Let's Encrypt (internet-facing servers):
+
+  dnf install -y certbot python3-certbot-apache
+  certbot --apache -d eims.your-org.gov.lr
+  # Certbot automatically edits /etc/httpd/conf.d/eims.conf
+
+Option B – Self-signed cert (internal/testing):
+
+  openssl req -x509 -nodes -days 365 -newkey rsa:2048 \
+    -keyout /etc/pki/tls/private/eims.key \
+    -out    /etc/pki/tls/certs/eims.crt  \
+    -subj "/CN=eims.your-org.gov.lr"
+
+  # Then uncomment the HTTPS VirtualHost block in deploy/httpd-eims.conf,
+  # re-deploy, and uncomment the HTTP -> HTTPS redirect in the HTTP block.
+
+After enabling HTTPS, also set in /opt/eims/backend/.env:
+  APP_URL=https://eims.your-org.gov.lr
+
+
+UPDATING THE APPLICATION
+-------------------------
+1. Pull/copy new source to the server
+2. sudo bash /opt/eims/source/deploy/02-deploy.sh
+
+PM2 uses zero-downtime reload — no connection drops during API updates.
+Tomcat hot-deploys the new WAR automatically.
+
+
+TROUBLESHOOTING
+----------------
+API returns 502 Bad Gateway:
+  pm2 list                              # check if eims-backend is 'online'
+  pm2 start eims-backend                # restart if stopped
+  pm2 logs eims-backend --err
+
+React app shows blank/404:
+  systemctl status tomcat
+  ls /var/lib/tomcat/webapps/eims/      # check WAR was unpacked
+  tail -f /var/log/tomcat/catalina.out
+  # If eims/ directory is missing, restart Tomcat:
+  systemctl restart tomcat
+
+httpd 503 error:
+  systemctl status httpd
+  httpd -t                              # check config syntax
+  cat /var/log/httpd/eims-error.log
+
+SELinux blocking httpd proxy to Node.js:
+  setsebool -P httpd_can_network_connect 1
+
+SELinux blocking httpd proxy to Tomcat:
+  setsebool -P httpd_can_network_relay 1
+
+Tomcat port 8080 unreachable from outside:
+  This is intentional. Port 8080 is internal only.
+  All external traffic goes through httpd on port 80/443.
+
+Prisma migration fails:
+  Check DATABASE_URL in /opt/eims/backend/.env
+  cd /opt/eims/backend && npx prisma db pull
+
+Port conflict:
+  ss -tlnp | grep ':80\|:443\|:3001\|:8080'
+
+===========================================================================

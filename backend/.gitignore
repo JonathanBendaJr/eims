@@ -1,0 +1,12 @@
+node_modules/
+dist/
+logs/
+*.log
+
+# Never commit production secrets
+.env
+.env.local
+.env.production
+
+# Prisma generated
+prisma/migrations/**/migration_lock.toml
