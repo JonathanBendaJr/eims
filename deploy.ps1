@@ -129,10 +129,10 @@ if ($LASTEXITCODE -ne 0) { Write-Fail 'PM2 restart failed' }
 Write-OK "PM2 app '$Pm2AppName' running"
 
 # ── STEP 3: Frontend build ────────────────────────────────────────────────────
-Write-Step 'Frontend - npm install'
+Write-Step 'Frontend - npm install (including dev dependencies)'
 Push-Location $FrontendDir
 try {
-    npm install
+    npm install --include=dev
     if ($LASTEXITCODE -ne 0) { Write-Fail 'Frontend npm install failed' }
 } finally { Pop-Location }
 
