@@ -108,6 +108,14 @@ try {
     if ($LASTEXITCODE -ne 0) { Write-Fail 'Prisma generate failed' }
 } finally { Pop-Location }
 
+Write-Step 'Backend - prisma db push (apply schema changes)'
+Push-Location $BackendDir
+try {
+    npx prisma db push --accept-data-loss
+    if ($LASTEXITCODE -ne 0) { Write-Fail 'prisma db push failed' }
+} finally { Pop-Location }
+Write-OK 'Schema up to date'
+
 Write-Step 'Backend - npm run build'
 Push-Location $BackendDir
 try {
