@@ -42,8 +42,24 @@ if ($TomcatWebapps -eq '') {
     $TomcatHome = Split-Path $Webapps -Parent
 }
 
-$Pm2        = 'C:\Users\User\AppData\Roaming\npm\pm2.cmd'
 $Pm2AppName = 'eims-backend'
+
+# Locate pm2.cmd - check npm global bin, then PATH
+$Pm2 = $null
+$npmPrefix = (npm config get prefix 2>$null)
+if ($npmPrefix) {
+    $candidate = Join-Path $npmPrefix 'pm2.cmd'
+    if (Test-Path $candidate) { $Pm2 = $candidate }
+}
+if (-not $Pm2) {
+    $pm2OnPath = Get-Command pm2 -ErrorAction SilentlyContinue
+    if ($pm2OnPath) {
+        $pm2Dir = Split-Path $pm2OnPath.Source -Parent
+        $candidate = Join-Path $pm2Dir 'pm2.cmd'
+        if (Test-Path $candidate) { $Pm2 = $candidate }
+    }
+}
+if (-not $Pm2) { Write-Fail 'pm2.cmd not found - run: npm install -g pm2' }
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 function Write-Step([string]$msg) {
@@ -101,8 +117,7 @@ try {
 Write-OK 'Backend built'
 
 # ── STEP 2: Restart PM2 ───────────────────────────────────────────────────────
-Write-Step "Backend - restarting PM2 app '$Pm2AppName'"
-if (-not (Test-Path $Pm2)) { Write-Fail "pm2 not found at $Pm2 - update `$Pm2 in this script" }
+Write-Step "Backend - restarting PM2 app '$Pm2AppName' (pm2 at $Pm2)"
 
 $pm2List = & $Pm2 list 2>&1
 if ($pm2List -match $Pm2AppName) {
