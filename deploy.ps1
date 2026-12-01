@@ -78,10 +78,10 @@ Get-Process node -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Seconds 2
 Write-OK 'Node processes stopped'
 
-Write-Step 'Backend - npm install'
+Write-Step 'Backend - npm install (including dev dependencies)'
 Push-Location $BackendDir
 try {
-    npm install
+    npm install --include=dev
     if ($LASTEXITCODE -ne 0) { Write-Fail 'Backend npm install failed' }
 } finally { Pop-Location }
 
