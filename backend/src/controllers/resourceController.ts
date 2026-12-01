@@ -99,7 +99,7 @@ export const createWebService = asyncHandler(async (req: AuthRequest, res: Respo
     criticality, monitoringStatus, teamId, url, httpMethod, expectedStatusCode, requestTimeout,
     customHeaders, authType, authCredentials, expectedResponseText, checkSsl, verifySsl, requestBody, followRedirects,
     interval, retryAttempts, retryInterval, connectionTimeout, monitoringStartTime, monitoringEndTime,
-    monitorWeekends, monitorBusinessHours,
+    monitorWeekends, monitorBusinessHours, escalationEmail, escalationAfterMinutes,
   } = req.body;
 
   if (!name || !url || !responsibleEmail) {
@@ -115,6 +115,8 @@ export const createWebService = asyncHandler(async (req: AuthRequest, res: Respo
       responsibleName,
       responsibleEmail,
       additionalRecipients: additionalRecipients ? JSON.stringify(additionalRecipients) : null,
+      escalationEmail: escalationEmail || null,
+      escalationAfterMinutes: escalationAfterMinutes ? parseInt(escalationAfterMinutes) : null,
       criticality: criticality || 'MEDIUM',
       monitoringStatus: monitoringStatus !== false,
       createdBy: req.user!.id,
@@ -161,6 +163,7 @@ export const createDatabaseResource = asyncHandler(async (req: AuthRequest, res:
     dbType, hostname, port, databaseName, username, password, connectionTimeout,
     interval, retryAttempts, retryInterval, extraOptions,
     monitoringStartTime, monitoringEndTime, monitorWeekends, monitorBusinessHours,
+    escalationEmail, escalationAfterMinutes,
   } = req.body;
 
   if (!name || !hostname || !databaseName || !username || !password || !responsibleEmail) {
@@ -177,6 +180,8 @@ export const createDatabaseResource = asyncHandler(async (req: AuthRequest, res:
       responsibleName,
       responsibleEmail,
       additionalRecipients: additionalRecipients ? JSON.stringify(additionalRecipients) : null,
+      escalationEmail: escalationEmail || null,
+      escalationAfterMinutes: escalationAfterMinutes ? parseInt(escalationAfterMinutes) : null,
       criticality: criticality || 'HIGH',
       monitoringStatus: monitoringStatus !== false,
       createdBy: req.user!.id,
@@ -228,6 +233,7 @@ export const createNetworkResource = asyncHandler(async (req: AuthRequest, res: 
     cpuAlertThreshold, memoryAlertThreshold, storageAlertThreshold,
     interval, retryAttempts, retryInterval, connectionTimeout,
     monitoringStartTime, monitoringEndTime, monitorWeekends, monitorBusinessHours,
+    escalationEmail, escalationAfterMinutes,
   } = req.body;
 
   if (!name || !hostname || !responsibleEmail) {
@@ -253,6 +259,8 @@ export const createNetworkResource = asyncHandler(async (req: AuthRequest, res: 
       responsibleName,
       responsibleEmail,
       additionalRecipients: additionalRecipients ? JSON.stringify(additionalRecipients) : null,
+      escalationEmail: escalationEmail || null,
+      escalationAfterMinutes: escalationAfterMinutes ? parseInt(escalationAfterMinutes) : null,
       criticality: criticality || 'MEDIUM',
       monitoringStatus: monitoringStatus !== false,
       createdBy: req.user!.id,
@@ -319,6 +327,7 @@ export const updateResource = asyncHandler(async (req: AuthRequest, res: Respons
 
   const {
     name, description, category, responsibleName, responsibleEmail, additionalRecipients,
+    escalationEmail, escalationAfterMinutes,
     criticality, monitoringStatus,
     // Service fields
     url, httpMethod, expectedStatusCode, requestTimeout, customHeaders, authType, authCredentials,
@@ -342,6 +351,8 @@ export const updateResource = asyncHandler(async (req: AuthRequest, res: Respons
   if (responsibleName !== undefined) resourceUpdate.responsibleName = responsibleName;
   if (responsibleEmail !== undefined) resourceUpdate.responsibleEmail = responsibleEmail;
   if (additionalRecipients !== undefined) resourceUpdate.additionalRecipients = JSON.stringify(additionalRecipients);
+  if (escalationEmail !== undefined) resourceUpdate.escalationEmail = escalationEmail || null;
+  if (escalationAfterMinutes !== undefined) resourceUpdate.escalationAfterMinutes = escalationAfterMinutes ? parseInt(escalationAfterMinutes) : null;
   if (criticality !== undefined) resourceUpdate.criticality = criticality;
   if (monitoringStatus !== undefined) resourceUpdate.monitoringStatus = monitoringStatus;
 

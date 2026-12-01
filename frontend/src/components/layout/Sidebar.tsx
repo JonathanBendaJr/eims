@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
+import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, Server, Database, Globe, Network, Activity, AlertTriangle,
   Bell, Settings, Users, FileText, ChevronDown, ChevronRight, Shield, LogOut, Menu,
@@ -38,6 +38,7 @@ const navItems: NavItem[] = [
 export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) {
   const location = useLocation();
   const { user, logout } = useAuth();
+  const navigate = useNavigate();
   const { appTitle, logoUrl } = useBranding();
   const [openGroups, setOpenGroups] = useState<Set<string>>(new Set(['Resources']));
 
@@ -146,14 +147,18 @@ export function Sidebar({ collapsed, onToggle }: { collapsed: boolean; onToggle:
       {user && (
         <div className="border-t border-slate-700 p-3">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-full bg-blue-500 flex items-center justify-center text-white text-sm font-bold flex-shrink-0">
+            <button
+              onClick={() => navigate('/profile')}
+              className="w-8 h-8 rounded-full bg-blue-500 flex items-center justify-center text-white text-sm font-bold flex-shrink-0 hover:bg-blue-400 transition-colors"
+              title="View profile"
+            >
               {user.fullName.charAt(0).toUpperCase()}
-            </div>
+            </button>
             {!collapsed && (
-              <div className="overflow-hidden flex-1">
+              <button onClick={() => navigate('/profile')} className="overflow-hidden flex-1 text-left hover:opacity-80">
                 <div className="text-xs font-medium text-white truncate">{user.fullName}</div>
                 <div className="text-xs text-slate-400 truncate">{user.email}</div>
-              </div>
+              </button>
             )}
             <button
               onClick={logout}

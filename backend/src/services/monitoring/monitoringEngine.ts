@@ -5,6 +5,7 @@ import { checkDatabase } from './databaseMonitor';
 import { checkNetwork } from './networkMonitor';
 import { decryptPassword } from '../../utils/encryption';
 import { createIncident, resolveIncident } from '../incidentService';
+import { sendEscalationEmail } from '../notification/emailService';
 import { env } from '../../config/env';
 import logger from '../../utils/logger';
 import { broadcastMonitoringUpdate, broadcastStatusChange } from '../../app';
@@ -76,7 +77,7 @@ async function executeCheck(resourceId: string): Promise<void> {
         databaseConfig: true,
         networkConfig: true,
         maintenanceWindows: { where: { isActive: true, startTime: { lte: new Date() }, endTime: { gte: new Date() } } },
-        incidents: { where: { status: { in: ['OPEN', 'ACKNOWLEDGED', 'INVESTIGATING'] } }, orderBy: { detectedAt: 'desc' }, take: 1 },
+        incidents: { where: { status: { in: ['OPEN', 'ACKNOWLEDGED', 'INVESTIGATING'] } }, orderBy: { detectedAt: 'desc' }, take: 1, select: { id: true, status: true, severity: true, detectedAt: true, escalatedAt: true, incidentNumber: true, title: true, failedAttempts: true } },
       },
     });
 
@@ -232,6 +233,24 @@ async function executeCheck(resourceId: string): Promise<void> {
           where: { id: activeIncident.id },
           data: { failedAttempts: { increment: maxAttempts } },
         });
+
+        // Escalation: send escalation email if unresolved past the configured threshold
+        if (resource.escalationEmail && resource.escalationAfterMinutes) {
+          const detectedAt = activeIncident.detectedAt ? new Date(activeIncident.detectedAt) : new Date();
+          const incidentAgeMs = Date.now() - detectedAt.getTime();
+          const thresholdMs = resource.escalationAfterMinutes * 60 * 1000;
+          const alreadyEscalated = !!activeIncident.escalatedAt;
+          if (incidentAgeMs >= thresholdMs && !alreadyEscalated) {
+            await prisma.incident.update({ where: { id: activeIncident.id }, data: { escalatedAt: new Date() } });
+            const downMinutes = Math.round(incidentAgeMs / 60000);
+            sendEscalationEmail(
+              resource,
+              activeIncident,
+              [{ email: resource.escalationEmail, fullName: 'Escalation Contact' }],
+              downMinutes,
+            ).catch((err: any) => logger.warn('Escalation email failed', { resourceId, error: err.message }));
+          }
+        }
       }
     }
 

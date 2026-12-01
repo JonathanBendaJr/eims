@@ -14,6 +14,8 @@ import { UsersPage } from './pages/UsersPage';
 import { AuditPage } from './pages/AuditPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { ResourceDetailPage } from './pages/ResourceDetailPage';
+import { EditResourcePage } from './pages/EditResourcePage';
+import { ProfilePage } from './pages/ProfilePage';
 import { WallDisplayPage } from './pages/WallDisplayPage';
 import { PageLoader } from './components/ui/LoadingSpinner';
 import { ForceChangePasswordModal } from './components/ui/ForceChangePasswordModal';
@@ -50,6 +52,8 @@ function AppRoutes() {
         <Route index element={<DashboardPage />} />
         <Route path="resources" element={<ResourcesPage />} />
         <Route path="resources/:id" element={<ResourceDetailPage />} />
+        <Route path="resources/:id/edit" element={<EditResourcePage />} />
+        <Route path="profile" element={<ProfilePage />} />
         <Route path="live" element={<LiveMonitoringPage />} />
         <Route path="incidents" element={<IncidentsPage />} />
         <Route path="incidents/:id" element={<IncidentDetailPage />} />

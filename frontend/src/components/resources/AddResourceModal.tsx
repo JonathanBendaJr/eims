@@ -25,6 +25,8 @@ export function AddResourceModal({ onClose, onSuccess }: AddResourceModalProps) 
   const [responsibleEmail, setResponsibleEmail] = useState('');
   const [additionalRecipients, setAdditionalRecipients] = useState<string[]>([]);
   const [recipientInput, setRecipientInput] = useState('');
+  const [escalationEmail, setEscalationEmail] = useState('');
+  const [escalationAfterMinutes, setEscalationAfterMinutes] = useState('');
   const [teamId, setTeamId] = useState('');
   const [criticality, setCriticality] = useState('MEDIUM');
   const [interval, setInterval] = useState('5');
@@ -35,6 +37,22 @@ export function AddResourceModal({ onClose, onSuccess }: AddResourceModalProps) 
   useEffect(() => {
     teamsApi.getAll().then(({ data }) => setTeams(data.data)).catch(() => {});
   }, []);
+
+  // Auto-populate responsible person from team lead when team changes
+  const handleTeamChange = (newTeamId: string) => {
+    setTeamId(newTeamId);
+    if (!newTeamId) return;
+    const team = teams.find((t: any) => t.id === newTeamId);
+    if (!team) return;
+    const lead = (team.members || []).find((m: any) => m.role === 'LEAD');
+    if (lead?.user) {
+      setResponsibleName(lead.user.fullName || '');
+      setResponsibleEmail(lead.user.email || '');
+    }
+  };
+
+  const teamMembers: { id: string; fullName: string; email: string }[] = teams
+    .find((t: any) => t.id === teamId)?.members?.map((m: any) => m.user).filter(Boolean) ?? [];
 
   const addRecipient = (email: string) => {
     const e = email.trim().toLowerCase();
@@ -138,6 +156,8 @@ export function AddResourceModal({ onClose, onSuccess }: AddResourceModalProps) 
       const common = {
         name, description, category, responsibleName, responsibleEmail,
         additionalRecipients: additionalRecipients.length > 0 ? additionalRecipients : undefined,
+        escalationEmail: escalationEmail || undefined,
+        escalationAfterMinutes: escalationAfterMinutes ? parseInt(escalationAfterMinutes) : undefined,
         teamId: teamId || undefined,
         criticality,
         interval: parseInt(interval), retryAttempts: parseInt(retryAttempts),
@@ -261,14 +281,32 @@ export function AddResourceModal({ onClose, onSuccess }: AddResourceModalProps) 
             {teams.length > 0 && (
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">Team</label>
-                <select value={teamId} onChange={(e) => setTeamId(e.target.value)} className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                <select value={teamId} onChange={(e) => handleTeamChange(e.target.value)} className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
                   <option value="">— Unassigned —</option>
                   {teams.map((t: any) => <option key={t.id} value={t.id}>{t.name}</option>)}
                 </select>
+                {teamId && teamMembers.length > 0 && (
+                  <p className="text-xs text-blue-600 mt-1">Responsible person auto-filled from team lead.</p>
+                )}
               </div>
             )}
             <div className="col-span-2">
               <label className="block text-sm font-medium text-slate-700 mb-1">Additional Notification Emails</label>
+              {teamMembers.length > 0 && (
+                <div className="mb-2 flex flex-wrap gap-1.5">
+                  {teamMembers.filter((m) => !additionalRecipients.includes(m.email)).map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => addRecipient(m.email)}
+                      className="inline-flex items-center gap-1 text-xs border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 text-slate-600 hover:text-blue-700 rounded-full px-2 py-0.5 transition-colors"
+                      title={m.email}
+                    >
+                      + {m.fullName}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div
                 className="min-h-[40px] border border-slate-300 rounded-lg px-2 py-1.5 flex flex-wrap gap-1.5 items-center cursor-text focus-within:ring-2 focus-within:ring-blue-500"
                 onClick={() => (document.getElementById('recipient-input') as HTMLInputElement)?.focus()}
@@ -281,6 +319,7 @@ export function AddResourceModal({ onClose, onSuccess }: AddResourceModalProps) 
                 ))}
                 <input
                   id="recipient-input"
+                  list="team-member-emails"
                   value={recipientInput}
                   onChange={(e) => setRecipientInput(e.target.value)}
                   onKeyDown={handleRecipientKeyDown}
@@ -288,8 +327,22 @@ export function AddResourceModal({ onClose, onSuccess }: AddResourceModalProps) 
                   placeholder={additionalRecipients.length === 0 ? 'Type email and press Enter or comma…' : ''}
                   className="flex-1 min-w-[180px] outline-none text-sm bg-transparent py-0.5"
                 />
+                {teamMembers.length > 0 && (
+                  <datalist id="team-member-emails">
+                    {teamMembers.map((m) => <option key={m.id} value={m.email} label={m.fullName} />)}
+                  </datalist>
+                )}
               </div>
-              <p className="text-xs text-slate-400 mt-1">Separate emails with Enter or comma. These receive alert notifications alongside the responsible email.</p>
+              <p className="text-xs text-slate-400 mt-1">Separate emails with Enter or comma. Click team member name above to add them quickly.</p>
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Escalation Email</label>
+              <input type="email" value={escalationEmail} onChange={(e) => setEscalationEmail(e.target.value)} className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="escalation@organization.org" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1">Escalate After (minutes)</label>
+              <input type="number" min="5" value={escalationAfterMinutes} onChange={(e) => setEscalationAfterMinutes(e.target.value)} className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" placeholder="e.g. 30" />
+              <p className="text-xs text-slate-400 mt-1">Send escalation email if incident is not resolved within this time.</p>
             </div>
           </div>
 

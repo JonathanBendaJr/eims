@@ -1,7 +1,11 @@
 import { Router, Request, Response } from 'express';
 import { getLiveStatus } from '../controllers/monitoringController';
 import prisma from '../config/database';
-import { asyncHandler, sendSuccess } from '../utils/asyncHandler';
+import { asyncHandler, sendSuccess, sendError } from '../utils/asyncHandler';
+import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
+import { sendPasswordResetEmail } from '../services/notification/emailService';
+import logger from '../utils/logger';
 
 // Public (unauthenticated) routes for the wall display.
 // These are intentionally read-only and return only aggregate data with no PII.
@@ -64,6 +68,36 @@ router.get('/branding', asyncHandler(async (_req: Request, res: Response) => {
     appTitle: m.app_title || 'LRA-EIMS',
     logoUrl:  m.app_logo  || '',
   });
+}));
+
+// Self-service forgot-password — generates a temp password and emails it
+// Always returns 200 (no user enumeration) but only sends if the email is found and active.
+router.post('/forgot-password', asyncHandler(async (req: Request, res: Response) => {
+  const { email } = req.body;
+  if (!email || typeof email !== 'string') {
+    return sendError(res, 'Email address is required', 400);
+  }
+
+  const user = await prisma.user.findFirst({
+    where: { email: email.toLowerCase().trim(), deletedAt: null, isActive: true },
+  });
+
+  if (user) {
+    // Generate a 12-char random temp password
+    const tempPassword = crypto.randomBytes(9).toString('base64').slice(0, 12);
+    const hash = await bcrypt.hash(tempPassword, 12);
+    await prisma.user.update({ where: { id: user.id }, data: { passwordHash: hash, mustChangePass: true } });
+
+    sendPasswordResetEmail({
+      fullName: user.fullName,
+      email: user.email,
+      newPassword: tempPassword,
+      resetByName: 'the system (self-service reset)',
+    }).catch((err) => logger.warn('Forgot-password email failed', { email: user.email, error: err.message }));
+  }
+
+  // Always return success to prevent user enumeration
+  return sendSuccess(res, null, 'If that email exists, a temporary password has been sent.');
 }));
 
 export default router;

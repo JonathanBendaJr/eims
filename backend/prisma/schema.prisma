@@ -141,6 +141,8 @@ model Resource {
   responsibleName       String
   responsibleEmail      String
   additionalRecipients  String?  @db.NVarChar(Max)
+  escalationEmail       String?
+  escalationAfterMinutes Int?
   criticality           String   @default("MEDIUM")  // CRITICAL | HIGH | MEDIUM | LOW
   monitoringStatus      Boolean  @default(true)
   currentStatus         String   @default("UNKNOWN") // UP | DOWN | DEGRADED | MAINTENANCE | UNKNOWN

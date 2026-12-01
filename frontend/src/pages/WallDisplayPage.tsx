@@ -3,10 +3,11 @@ import { io } from 'socket.io-client';
 import { publicDisplayApi } from '../lib/api';
 import { format } from 'date-fns';
 import {
-  Database, Globe, Server, AlertTriangle,
-  CheckCircle2, XCircle, Activity, Clock, Maximize2,
-  TrendingUp, AlertCircle, Minimize2, RefreshCw,
+  AlertTriangle, CheckCircle2, XCircle, Activity, Clock, Maximize2,
+  TrendingUp, AlertCircle, Minimize2, RefreshCw, Filter, ChevronDown,
 } from 'lucide-react';
+import { ResourceIcon, getResourceLabel } from '../components/ui/ResourceIcon';
+import type { ResourceType } from '../components/ui/ResourceIcon';
 
 // ── constants ──────────────────────────────────────────────────────────────
 const PAGE_INTERVAL_MS = 12000;
@@ -41,22 +42,11 @@ function statusLabel(status: string) {
   return status || 'UNKNOWN';
 }
 
-function typeIcon(type: string) {
-  if (type === 'DATABASE')      return <Database size={18} className="opacity-60" />;
-  if (type === 'WEB_SERVICE')   return <Globe size={18} className="opacity-60" />;
-  return <Server size={18} className="opacity-60" />;
-}
-
-function typeLabel(type: string) {
-  const map: Record<string, string> = {
-    WEB_SERVICE: 'Web / API', DATABASE: 'Database',
-    NETWORK_DEVICE: 'Network', PHYSICAL_SERVER: 'Physical Server',
-    VIRTUAL_SERVER: 'Virtual Server', FIREWALL: 'Firewall',
-    SWITCH: 'Switch', ROUTER: 'Router', WIRELESS_CONTROLLER: 'Wireless',
-    PABX: 'PABx',
-  };
-  return map[type] || type.replace(/_/g, ' ');
-}
+const ALL_STATUSES = ['UP', 'DOWN', 'DEGRADED', 'UNKNOWN'];
+const ALL_TYPES = [
+  'DATABASE','WEB_SERVICE','PHYSICAL_SERVER','VIRTUAL_SERVER',
+  'FIREWALL','ROUTER','SWITCH','NETWORK_DEVICE','WIRELESS_CONTROLLER','PABX',
+];
 
 function incidentSeverityColor(severity: string) {
   if (severity === 'CRITICAL') return 'text-red-400 bg-red-500/20 border-red-500/40';
@@ -85,10 +75,41 @@ export function WallDisplayPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [gridCols, setGridCols] = useState(4);
   const [cardsPerPage, setCardsPerPage] = useState(12);
+  const [filterStatus, setFilterStatus] = useState<string[]>([]);
+  const [filterType, setFilterType] = useState<string[]>([]);
+  const [showFilters, setShowFilters] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState(320);
+  const isDraggingRef = useRef(false);
+  const dragStartXRef = useRef(0);
+  const dragStartWidthRef = useRef(320);
   const pageTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
 
-  const totalPages = Math.ceil(resources.length / cardsPerPage);
+  const handleDragStart = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    isDraggingRef.current = true;
+    dragStartXRef.current = e.clientX;
+    dragStartWidthRef.current = sidebarWidth;
+    const onMove = (ev: MouseEvent) => {
+      if (!isDraggingRef.current) return;
+      const delta = dragStartXRef.current - ev.clientX;
+      setSidebarWidth(Math.max(220, Math.min(600, dragStartWidthRef.current + delta)));
+    };
+    const onUp = () => {
+      isDraggingRef.current = false;
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }, [sidebarWidth]);
+
+  const filteredResources = resources.filter((r) => {
+    if (filterStatus.length && !filterStatus.includes(r.currentStatus)) return false;
+    if (filterType.length && !filterType.includes(r.resourceType)) return false;
+    return true;
+  });
+  const totalPages = Math.ceil(filteredResources.length / cardsPerPage);
 
   // ── dynamic layout calculation ──────────────────────────────────────────
   const calcLayout = useCallback(() => {
@@ -160,13 +181,18 @@ export function WallDisplayPage() {
     }
   };
 
-  const pageResources = resources.slice(page * cardsPerPage, (page + 1) * cardsPerPage);
+  const pageResources = filteredResources.slice(page * cardsPerPage, (page + 1) * cardsPerPage);
 
   const stats = {
     total:    resources.length,
     up:       resources.filter((r) => r.currentStatus === 'UP').length,
     down:     resources.filter((r) => r.currentStatus === 'DOWN').length,
     degraded: resources.filter((r) => r.currentStatus === 'DEGRADED').length,
+  };
+
+  const toggleFilter = (arr: string[], setArr: (v: string[]) => void, val: string) => {
+    setArr(arr.includes(val) ? arr.filter((x) => x !== val) : [...arr, val]);
+    setPage(0);
   };
 
   const healthPct = stats.total > 0 ? Math.round((stats.up / stats.total) * 100) : 100;
@@ -232,7 +258,7 @@ export function WallDisplayPage() {
       {/* ── KPI BAR ─────────────────────────────────────────────────────── */}
       <div className="grid grid-cols-5 gap-px bg-slate-800 border-b border-slate-800 shrink-0">
         {[
-          { label: 'Total Resources', value: stats.total, color: 'text-blue-400',    icon: <Server size={18} /> },
+          { label: 'Total Resources', value: stats.total, color: 'text-blue-400',    icon: <Activity size={18} /> },
           { label: 'Online',          value: stats.up,    color: 'text-emerald-400', icon: <CheckCircle2 size={18} /> },
           { label: 'Offline',         value: stats.down,  color: 'text-red-400',     icon: <XCircle size={18} /> },
           { label: 'Degraded',        value: stats.degraded, color: 'text-amber-400', icon: <AlertTriangle size={18} /> },
@@ -253,30 +279,84 @@ export function WallDisplayPage() {
 
         {/* Resource grid */}
         <div className="flex-1 p-5 overflow-hidden flex flex-col">
-          {/* Section header */}
-          <div className="flex items-center justify-between mb-3 shrink-0">
-            <div className="flex items-center gap-3">
-              <span className="text-sm font-semibold text-slate-300 uppercase tracking-widest">Resource Status</span>
-              <span className="text-xs text-slate-600">
-                {resources.length} resource{resources.length !== 1 ? 's' : ''}
-                {totalPages > 1 && ` · page ${page + 1}/${totalPages}`}
-              </span>
-              {totalPages > 1 && (
-                <div className="flex items-center gap-1.5">
-                  {Array.from({ length: totalPages }).map((_, i) => (
-                    <button
-                      key={i}
-                      onClick={() => setPage(i)}
-                      className={`h-2 rounded-full transition-all duration-300 ${i === page ? 'bg-blue-400 w-4' : 'w-2 bg-slate-600 hover:bg-slate-500'}`}
-                    />
-                  ))}
+          {/* Section header + Filter bar */}
+          <div className="mb-3 shrink-0 space-y-2">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <span className="text-sm font-semibold text-slate-300 uppercase tracking-widest">Resource Status</span>
+                <span className="text-xs text-slate-600">
+                  {filteredResources.length}{filteredResources.length !== resources.length ? `/${resources.length}` : ''} resource{resources.length !== 1 ? 's' : ''}
+                  {totalPages > 1 && ` · page ${page + 1}/${totalPages}`}
+                </span>
+                {totalPages > 1 && (
+                  <div className="flex items-center gap-1.5">
+                    {Array.from({ length: totalPages }).map((_, i) => (
+                      <button key={i} onClick={() => setPage(i)}
+                        className={`h-2 rounded-full transition-all duration-300 ${i === page ? 'bg-blue-400 w-4' : 'w-2 bg-slate-600 hover:bg-slate-500'}`}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button onClick={() => setShowFilters((v) => !v)}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs transition-colors ${showFilters ? 'bg-blue-600 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-700'}`}>
+                  <Filter size={12} />
+                  Filter
+                  {(filterStatus.length + filterType.length) > 0 && (
+                    <span className="ml-1 bg-blue-400 text-slate-900 rounded-full w-4 h-4 flex items-center justify-center font-bold text-[10px]">
+                      {filterStatus.length + filterType.length}
+                    </span>
+                  )}
+                </button>
+                <div className="flex items-center gap-1.5 text-xs text-slate-500">
+                  <Clock size={12} />
+                  <span>{format(lastUpdate, 'HH:mm:ss')}</span>
                 </div>
-              )}
+              </div>
             </div>
-            <div className="flex items-center gap-1.5 text-xs text-slate-500">
-              <Clock size={12} />
-              <span>Updated {format(lastUpdate, 'HH:mm:ss')}</span>
-            </div>
+
+            {/* Filter panel */}
+            {showFilters && (
+              <div className="bg-slate-800/80 rounded-xl p-3 flex flex-wrap gap-4 border border-slate-700/50">
+                <div>
+                  <div className="text-xs text-slate-500 uppercase tracking-wide mb-1.5">Status</div>
+                  <div className="flex flex-wrap gap-1">
+                    {ALL_STATUSES.map((s) => {
+                      const active = filterStatus.includes(s);
+                      const col = s === 'UP' ? 'emerald' : s === 'DOWN' ? 'red' : s === 'DEGRADED' ? 'amber' : 'slate';
+                      return (
+                        <button key={s} onClick={() => toggleFilter(filterStatus, setFilterStatus, s)}
+                          className={`px-2 py-0.5 rounded-full text-xs font-medium border transition-colors ${active ? `bg-${col}-500/20 border-${col}-500/50 text-${col}-300` : 'border-slate-600 text-slate-500 hover:border-slate-500 hover:text-slate-300'}`}>
+                          {s}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-xs text-slate-500 uppercase tracking-wide mb-1.5">Type</div>
+                  <div className="flex flex-wrap gap-1">
+                    {ALL_TYPES.map((t) => {
+                      const active = filterType.includes(t);
+                      return (
+                        <button key={t} onClick={() => toggleFilter(filterType, setFilterType, t)}
+                          className={`flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition-colors ${active ? 'bg-blue-500/20 border-blue-500/50 text-blue-300' : 'border-slate-600 text-slate-500 hover:border-slate-500 hover:text-slate-300'}`}>
+                          <ResourceIcon type={t as ResourceType} size={11} colored={active} />
+                          {getResourceLabel(t as ResourceType)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                {(filterStatus.length + filterType.length) > 0 && (
+                  <button onClick={() => { setFilterStatus([]); setFilterType([]); setPage(0); }}
+                    className="self-end text-xs text-slate-500 hover:text-red-400 transition-colors ml-auto">
+                    Clear all
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Cards — grid grows to fill available height; ResizeObserver drives cols+cardsPerPage */}
@@ -299,8 +379,8 @@ export function WallDisplayPage() {
 
                   {/* Top row: type icon + status */}
                   <div className="flex items-start justify-between">
-                    <div className={`${sc.text}`}>
-                      {React.cloneElement(typeIcon(r.resourceType) as React.ReactElement<any>, { size: sz.iconSize })}
+                    <div>
+                      <ResourceIcon type={r.resourceType} size={sz.iconSize} />
                     </div>
                     <div className="flex items-center gap-1">
                       <span className={`${sz.dotSize} rounded-full ${sc.dot} ${sc.pulse ? 'animate-pulse' : ''}`} />
@@ -313,7 +393,7 @@ export function WallDisplayPage() {
                   {/* Resource name */}
                   <div>
                     <div className={`${sz.nameSize} font-semibold text-white leading-tight truncate`}>{r.name}</div>
-                    <div className={`${sz.metaSize} text-slate-500 mt-0.5 truncate`}>{typeLabel(r.resourceType)}</div>
+                    <div className={`${sz.metaSize} text-slate-500 mt-0.5 truncate`}>{getResourceLabel(r.resourceType)}</div>
                   </div>
 
                   {/* Metrics */}
@@ -329,17 +409,26 @@ export function WallDisplayPage() {
               );
             })}
 
-            {resources.length === 0 && (
+            {filteredResources.length === 0 && (
               <div className="flex flex-col items-center justify-center py-20 text-slate-600" style={{ gridColumn: `span ${gridCols}` }}>
                 <Activity size={40} className="mb-3 opacity-30" />
-                <p className="text-sm">No resources configured for monitoring</p>
+                <p className="text-sm">{resources.length === 0 ? 'No resources configured for monitoring' : 'No resources match the current filters'}</p>
               </div>
             )}
           </div>
         </div>
 
+        {/* ── DRAG DIVIDER ─────────────────────────────────────────────── */}
+        <div
+          onMouseDown={handleDragStart}
+          className="w-1.5 bg-slate-800 hover:bg-blue-500/50 cursor-col-resize transition-colors shrink-0 flex items-center justify-center group"
+          title="Drag to resize sidebar"
+        >
+          <div className="w-0.5 h-8 bg-slate-600 group-hover:bg-blue-400 rounded-full transition-colors" />
+        </div>
+
         {/* ── RIGHT SIDEBAR: Incidents + Health ────────────────────────── */}
-        <div className="w-80 bg-slate-900 border-l border-slate-800 flex flex-col overflow-hidden shrink-0">
+        <div className="bg-slate-900 border-l border-slate-800 flex flex-col overflow-hidden shrink-0" style={{ width: `${sidebarWidth}px` }}>
 
           {/* Health meter */}
           <div className="p-5 border-b border-slate-800">

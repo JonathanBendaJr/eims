@@ -10,11 +10,12 @@ async function checkMssql(config: { hostname: string; port: number; databaseName
     // mssql v9+ removed the top-level connect() shorthand; use ConnectionPool directly
     const mssql: any = (mssqlMod as any).default ?? mssqlMod;
 
-    // Support "HOST\INSTANCE" notation for named SQL Server instances
+    // Support "HOST\INSTANCE" notation for named SQL Server instances.
+    // Named instances use dynamic ports (SQL Browser), so omit the port
+    // when an instance name is present — tedious resolves it automatically.
     const [serverHost, instanceName] = config.hostname.split('\\');
     const cfg: any = {
       server: serverHost,
-      port: config.port,
       database: config.databaseName,
       user: config.username,
       password: config.password,
@@ -27,6 +28,8 @@ async function checkMssql(config: { hostname: string; port: number; databaseName
       connectionTimeout: config.connectionTimeout * 1000,
       requestTimeout: config.connectionTimeout * 1000,
     };
+    // Only set port for default instances; named instances resolve via SQL Browser
+    if (!instanceName) cfg.port = config.port;
 
     pool = new mssql.ConnectionPool(cfg);
     await pool.connect();

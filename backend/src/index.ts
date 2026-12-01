@@ -1,3 +1,5 @@
+import './polyfills'; // must be first — patches Promise.withResolvers for Node.js < 22
+
 import dotenv from 'dotenv';
 dotenv.config();
 

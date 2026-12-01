@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import {
-  ArrowLeft, Play, Database, Globe, Network, Clock, RefreshCw,
-  CheckCircle2, XCircle, AlertTriangle, Activity, Shield, User, Mail, Calendar,
+  ArrowLeft, Play, Clock, RefreshCw, Edit2,
+  CheckCircle2, XCircle, AlertTriangle, Activity, User, Mail,
 } from 'lucide-react';
+import { ResourceIcon, getResourceLabel } from '../components/ui/ResourceIcon';
 import { Card } from '../components/ui/Card';
 import { StatusBadge, CriticalityBadge } from '../components/ui/StatusBadge';
 import { PageLoader } from '../components/ui/LoadingSpinner';
@@ -86,14 +87,14 @@ export function ResourceDetailPage() {
   const checks: any[] = r.monitoringChecks || [];
   const incidents: any[] = r.incidents || [];
 
-  // Stats derived from recent checks
+  // Stats derived from recent checks (use last 50 for stats)
   const recentChecks = checks.slice(0, 50);
   const successCount = recentChecks.filter((c: any) => c.status === 'SUCCESS').length;
   const uptimePct = recentChecks.length ? Math.round((successCount / recentChecks.length) * 100) : null;
   const avgResponse = recentChecks.length
     ? Math.round(recentChecks.reduce((s: number, c: any) => s + (c.responseTime || 0), 0) / recentChecks.length)
     : null;
-  const openIncidents = incidents.filter((i: any) => i.status !== 'CLOSED' && i.status !== 'RESOLVED');
+  const openIncidents = (r.incidents || []).filter((i: any) => i.status !== 'CLOSED' && i.status !== 'RESOLVED');
 
   // Server metrics — extracted from the most recent successful check that has them
   const SERVER_DEVICE_TYPES = ['PHYSICAL_SERVER', 'VIRTUAL_SERVER'];
@@ -113,9 +114,12 @@ export function ResourceDetailPage() {
   })();
   const nc = r.networkConfig;
 
-  // Type icon
-  const TypeIcon = r.resourceType === 'DATABASE' ? Database : r.resourceType === 'WEB_SERVICE' ? Globe : Network;
-  const typeColor = r.resourceType === 'DATABASE' ? 'text-purple-600' : r.resourceType === 'WEB_SERVICE' ? 'text-indigo-600' : 'text-cyan-600';
+  // Sort checks newest-first
+  const sortedChecks = [...checks].sort(
+    (a, b) => new Date(b.checkedAt).getTime() - new Date(a.checkedAt).getTime(),
+  ).slice(0, 100);
+
+  const canEdit = hasPermission('resources:update');
 
   // Build config section based on type
   const renderConfig = () => {
@@ -184,13 +188,13 @@ export function ResourceDetailPage() {
           </button>
           <div>
             <div className="flex items-center gap-2 mb-1">
-              <TypeIcon size={20} className={typeColor} />
+              <ResourceIcon type={r.resourceType} size={20} />
               <h1 className="text-xl font-bold text-slate-900">{r.name}</h1>
               <StatusBadge status={r.currentStatus} pulse={r.currentStatus === 'DOWN'} />
             </div>
             {r.description && <p className="text-sm text-slate-500">{r.description}</p>}
             <div className="flex items-center gap-3 mt-1">
-              <span className="text-xs text-slate-400 uppercase tracking-wide">{r.resourceType?.replace('_', ' ')}</span>
+              <span className="text-xs text-slate-400 uppercase tracking-wide">{getResourceLabel(r.resourceType)}</span>
               <CriticalityBadge value={r.criticality} />
               {r.monitoringStatus
                 ? <span className="text-xs text-green-600 font-medium flex items-center gap-1"><Activity size={11} />Monitoring active</span>
@@ -198,12 +202,20 @@ export function ResourceDetailPage() {
             </div>
           </div>
         </div>
-        {hasPermission('monitoring:execute') && (
-          <button onClick={handleManualCheck} disabled={checking} className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 disabled:opacity-60 transition-colors">
-            {checking ? <RefreshCw size={14} className="animate-spin" /> : <Play size={14} />}
-            {checking ? 'Checking…' : 'Run Check'}
-          </button>
-        )}
+        <div className="flex items-center gap-2">
+          {canEdit && (
+            <button onClick={() => navigate(`/resources/${id}/edit`)} className="flex items-center gap-2 px-4 py-2 border border-slate-300 text-slate-700 text-sm font-medium rounded-lg hover:bg-slate-50 transition-colors">
+              <Edit2 size={14} />
+              Edit
+            </button>
+          )}
+          {hasPermission('monitoring:execute') && (
+            <button onClick={handleManualCheck} disabled={checking} className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 disabled:opacity-60 transition-colors">
+              {checking ? <RefreshCw size={14} className="animate-spin" /> : <Play size={14} />}
+              {checking ? 'Checking…' : 'Run Check'}
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Stats row */}
@@ -361,37 +373,37 @@ export function ResourceDetailPage() {
 
           {/* Recent check history */}
           <Card>
-            <Section title={`Check History (last ${recentChecks.length})`}>
-              {recentChecks.length === 0 ? (
+            <Section title={`Check History (${sortedChecks.length} checks · newest first)`}>
+              {sortedChecks.length === 0 ? (
                 <p className="text-sm text-slate-400 py-4 text-center">No checks recorded yet.</p>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs">
-                    <thead>
+                <div className="overflow-auto" style={{ maxHeight: '360px' }}>
+                  <table className="w-full text-xs" style={{ minWidth: '520px' }}>
+                    <thead className="sticky top-0 bg-white z-10">
                       <tr className="border-b border-slate-100">
-                        <th className="text-left pb-2 text-slate-400 font-medium">Time</th>
-                        <th className="text-left pb-2 text-slate-400 font-medium">Status</th>
-                        <th className="text-right pb-2 text-slate-400 font-medium">Response</th>
-                        <th className="text-left pb-2 text-slate-400 font-medium pl-4">Message</th>
+                        <th className="text-left pb-2 pt-1 text-slate-400 font-medium whitespace-nowrap">Date / Time ▼</th>
+                        <th className="text-left pb-2 pt-1 text-slate-400 font-medium">Status</th>
+                        <th className="text-right pb-2 pt-1 text-slate-400 font-medium whitespace-nowrap">Response</th>
+                        <th className="text-left pb-2 pt-1 text-slate-400 font-medium pl-4">Message</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {recentChecks.map((c: any) => (
+                      {sortedChecks.map((c: any) => (
                         <tr key={c.id} className="border-b border-slate-50 hover:bg-slate-50 transition-colors">
-                          <td className="py-1.5 font-mono text-slate-500 whitespace-nowrap">
-                            {format(new Date(c.checkedAt), 'MM/dd HH:mm:ss')}
+                          <td className="py-1.5 font-mono text-slate-500 whitespace-nowrap pr-4">
+                            {format(new Date(c.checkedAt), 'dd/MM/yyyy HH:mm:ss')}
                           </td>
-                          <td className="py-1.5">
+                          <td className="py-1.5 whitespace-nowrap">
                             {c.status === 'SUCCESS'
                               ? <span className="inline-flex items-center gap-1 text-green-600"><CheckCircle2 size={11} />UP</span>
                               : c.status === 'DEGRADED'
                                 ? <span className="inline-flex items-center gap-1 text-orange-500"><AlertTriangle size={11} />DEGRADED</span>
                                 : <span className="inline-flex items-center gap-1 text-red-600"><XCircle size={11} />DOWN</span>}
                           </td>
-                          <td className={`py-1.5 text-right font-mono ${(c.responseTime || 0) > 2000 ? 'text-orange-600' : 'text-slate-600'}`}>
+                          <td className={`py-1.5 text-right font-mono whitespace-nowrap ${(c.responseTime || 0) > 2000 ? 'text-orange-600' : 'text-slate-600'}`}>
                             {c.responseTime != null ? `${c.responseTime}ms` : '—'}
                           </td>
-                          <td className="py-1.5 pl-4 text-slate-500 truncate max-w-xs">
+                          <td className="py-1.5 pl-4 text-slate-500 max-w-xs truncate">
                             {c.errorMessage || c.statusCode || ''}
                           </td>
                         </tr>
