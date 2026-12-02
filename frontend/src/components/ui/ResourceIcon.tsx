@@ -182,28 +182,44 @@ function VpnSvg({ size = 18, className = '' }: { size?: number; className?: stri
 
 // ── Icon definitions ──────────────────────────────────────────────────────────
 
-type LucideIconType = React.ComponentType<{ size?: number; className?: string }>;
-type CustomSvgType = React.ComponentType<{ size?: number; className?: string }>;
+type SvgIconType = React.ComponentType<{ size?: number; className?: string }>;
 
 interface IconDef {
-  icon: LucideIconType | CustomSvgType;
+  icon: SvgIconType;
   color: string;
   label: string;
 }
 
 const ICON_MAP: Record<string, IconDef> = {
+  // ── Main resource categories ───────────────────────────────────────────────
   DATABASE:            { icon: Database,              color: 'text-blue-500',    label: 'Database' },
   WEB_SERVICE:         { icon: Globe,                 color: 'text-emerald-500', label: 'Web / API' },
-  PHYSICAL_SERVER:     { icon: PhysicalServerSvg,     color: 'text-slate-400',   label: 'Physical Server' },
-  VIRTUAL_SERVER:      { icon: VirtualServerSvg,      color: 'text-violet-500',  label: 'Virtual Server' },
+  NETWORK_DEVICE:      { icon: NetworkDeviceSvg,       color: 'text-indigo-400',  label: 'Network Device' },
+
+  // ── Network device sub-types ───────────────────────────────────────────────
   FIREWALL:            { icon: FirewallSvg,            color: 'text-red-500',     label: 'Firewall' },
   ROUTER:              { icon: RouterSvg,              color: 'text-orange-500',  label: 'Router' },
   SWITCH:              { icon: SwitchSvg,              color: 'text-cyan-500',    label: 'Switch' },
-  NETWORK_DEVICE:      { icon: NetworkDeviceSvg,       color: 'text-indigo-400',  label: 'Network Device' },
+  POE_SWITCH:          { icon: SwitchSvg,              color: 'text-teal-500',    label: 'PoE Switch' },
+  PHYSICAL_SERVER:     { icon: PhysicalServerSvg,      color: 'text-slate-400',   label: 'Physical Server' },
+  VIRTUAL_SERVER:      { icon: VirtualServerSvg,       color: 'text-violet-500',  label: 'Virtual Server' },
   WIRELESS_CONTROLLER: { icon: WirelessControllerSvg,  color: 'text-sky-500',     label: 'Wireless Controller' },
   PABX:                { icon: PabxSvg,                color: 'text-pink-500',    label: 'PABx / PBX' },
   CLOUD:               { icon: Cloud,                  color: 'text-blue-400',    label: 'Cloud Service' },
   VPN:                 { icon: VpnSvg,                 color: 'text-amber-500',   label: 'VPN' },
+  GENERIC:             { icon: NetworkDeviceSvg,       color: 'text-indigo-400',  label: 'Network Device' },
+
+  // ── Database sub-types ─────────────────────────────────────────────────────
+  MSSQL:               { icon: Database,              color: 'text-blue-600',    label: 'MS SQL Server' },
+  MYSQL:               { icon: Database,              color: 'text-orange-500',  label: 'MySQL' },
+  POSTGRESQL:          { icon: Database,              color: 'text-indigo-500',  label: 'PostgreSQL' },
+  ORACLE:              { icon: Database,              color: 'text-orange-600',  label: 'Oracle DB' },
+
+  // ── Web service sub-types ──────────────────────────────────────────────────
+  REST_API:            { icon: Globe,                 color: 'text-emerald-500', label: 'REST API' },
+  WEB_APPLICATION:     { icon: Globe,                 color: 'text-green-500',   label: 'Web Application' },
+  SOAP_API:            { icon: Globe,                 color: 'text-teal-500',    label: 'SOAP Web Service' },
+  API_GATEWAY:         { icon: Globe,                 color: 'text-cyan-600',    label: 'API Gateway' },
 };
 
 const FALLBACK: IconDef = { icon: Box, color: 'text-slate-400', label: 'Resource' };
@@ -216,6 +232,39 @@ export function getResourceLabel(type: ResourceType): string {
   return getResourceIconDef(type).label;
 }
 
+// ── Effective-type helpers (use sub-type when available) ──────────────────────
+
+interface ResourceWithSubType {
+  resourceType: string;
+  networkConfig?: { deviceType?: string | null } | null;
+  databaseConfig?: { dbType?: string | null } | null;
+  serviceConfig?: { serviceType?: string | null } | null;
+}
+
+/** Returns the most specific type key to use for icon + label lookup. */
+export function getEffectiveType(r: ResourceWithSubType): string {
+  if (r.resourceType === 'NETWORK_DEVICE') {
+    const dt = r.networkConfig?.deviceType;
+    if (dt && dt !== 'GENERIC') return dt.toUpperCase();
+  }
+  if (r.resourceType === 'DATABASE') {
+    const db = r.databaseConfig?.dbType;
+    if (db) return db.toUpperCase();
+  }
+  if (r.resourceType === 'WEB_SERVICE') {
+    const st = r.serviceConfig?.serviceType;
+    if (st && st !== 'WEB_SERVICE') return st.toUpperCase();
+  }
+  return r.resourceType;
+}
+
+/** Returns the specific sub-type label (e.g. "MS SQL Server", "Firewall"). */
+export function getEffectiveLabel(r: ResourceWithSubType): string {
+  return getResourceIconDef(getEffectiveType(r)).label;
+}
+
+// ── Components ────────────────────────────────────────────────────────────────
+
 interface ResourceIconProps {
   type: ResourceType;
   size?: number;
@@ -227,4 +276,16 @@ export function ResourceIcon({ type, size = 18, className = '', colored = true }
   const def = getResourceIconDef(type);
   const Icon = def.icon as React.ComponentType<{ size?: number; className?: string }>;
   return <Icon size={size} className={`${colored ? def.color : ''} ${className}`.trim()} />;
+}
+
+/** Icon that uses the most specific sub-type available. */
+export function EffectiveResourceIcon({
+  resource, size = 18, className = '', colored = true,
+}: {
+  resource: ResourceWithSubType;
+  size?: number;
+  className?: string;
+  colored?: boolean;
+}) {
+  return <ResourceIcon type={getEffectiveType(resource) as ResourceType} size={size} className={className} colored={colored} />;
 }

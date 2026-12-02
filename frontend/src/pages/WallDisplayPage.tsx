@@ -6,7 +6,7 @@ import {
   AlertTriangle, CheckCircle2, XCircle, Activity, Clock, Maximize2,
   TrendingUp, AlertCircle, Minimize2, RefreshCw, Filter, ChevronDown,
 } from 'lucide-react';
-import { ResourceIcon, getResourceLabel } from '../components/ui/ResourceIcon';
+import { ResourceIcon, EffectiveResourceIcon, getResourceLabel, getEffectiveLabel } from '../components/ui/ResourceIcon';
 import type { ResourceType } from '../components/ui/ResourceIcon';
 
 // ── constants ──────────────────────────────────────────────────────────────
@@ -380,7 +380,7 @@ export function WallDisplayPage() {
                   {/* Top row: type icon + status */}
                   <div className="flex items-start justify-between">
                     <div>
-                      <ResourceIcon type={r.resourceType} size={sz.iconSize} />
+                      <EffectiveResourceIcon resource={r} size={sz.iconSize} />
                     </div>
                     <div className="flex items-center gap-1">
                       <span className={`${sz.dotSize} rounded-full ${sc.dot} ${sc.pulse ? 'animate-pulse' : ''}`} />
@@ -390,10 +390,10 @@ export function WallDisplayPage() {
                     </div>
                   </div>
 
-                  {/* Resource name */}
+                  {/* Resource name + specific device type */}
                   <div>
                     <div className={`${sz.nameSize} font-semibold text-white leading-tight truncate`}>{r.name}</div>
-                    <div className={`${sz.metaSize} text-slate-500 mt-0.5 truncate`}>{getResourceLabel(r.resourceType)}</div>
+                    <div className={`${sz.metaSize} text-slate-500 mt-0.5 truncate`}>{getEffectiveLabel(r)}</div>
                   </div>
 
                   {/* Metrics */}

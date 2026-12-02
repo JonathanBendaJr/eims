@@ -109,9 +109,9 @@ export const getLiveStatus = asyncHandler(async (_req: AuthRequest, res: Respons
       lastResponseTime: true,
       responsibleName: true,
       criticality: true,
-      serviceConfig: { select: { url: true } },
-      databaseConfig: { select: { hostname: true, port: true } },
-      networkConfig: { select: { hostname: true, ipAddress: true } },
+      serviceConfig: { select: { url: true, serviceType: true } },
+      databaseConfig: { select: { hostname: true, port: true, dbType: true } },
+      networkConfig: { select: { hostname: true, ipAddress: true, deviceType: true } },
       incidents: {
         where: { status: { not: 'CLOSED' } },
         select: { id: true, status: true, severity: true, detectedAt: true },

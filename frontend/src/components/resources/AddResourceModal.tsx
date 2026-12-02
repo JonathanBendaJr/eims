@@ -71,6 +71,7 @@ export function AddResourceModal({ onClose, onSuccess }: AddResourceModalProps) 
 
   // Web service fields
   const [url, setUrl] = useState('');
+  const [serviceType, setServiceType] = useState('WEB_SERVICE');
   const [httpMethod, setHttpMethod] = useState('GET');
   const [expectedStatusCode, setExpectedStatusCode] = useState('200');
   const [checkSsl, setCheckSsl] = useState(true);
@@ -166,7 +167,7 @@ export function AddResourceModal({ onClose, onSuccess }: AddResourceModalProps) 
 
       if (activeType === 'WEB_SERVICE') {
         await resourcesApi.createWebService({
-          ...common, url, httpMethod, expectedStatusCode: parseInt(expectedStatusCode),
+          ...common, url, serviceType, httpMethod, expectedStatusCode: parseInt(expectedStatusCode),
           requestTimeout: parseInt(connectionTimeout), checkSsl, verifySsl,
           expectedResponseText: expectedResponseText || undefined,
         });
@@ -350,6 +351,16 @@ export function AddResourceModal({ onClose, onSuccess }: AddResourceModalProps) 
           {activeType === 'WEB_SERVICE' && (
             <div className="space-y-4 border-t border-slate-100 pt-4">
               <h3 className="text-sm font-semibold text-slate-700">Service Configuration</h3>
+              <div>
+                <label className="block text-sm font-medium text-slate-700 mb-1">Service Type</label>
+                <select value={serviceType} onChange={(e) => setServiceType(e.target.value)} className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                  <option value="WEB_SERVICE">Web Service</option>
+                  <option value="WEB_APPLICATION">Web Application</option>
+                  <option value="REST_API">REST API</option>
+                  <option value="SOAP_API">SOAP Web Service</option>
+                  <option value="API_GATEWAY">API Gateway</option>
+                </select>
+              </div>
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">URL *</label>
                 <input required value={url} onChange={(e) => setUrl(e.target.value)} className="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 font-mono" placeholder="https://api.example.com/health" />

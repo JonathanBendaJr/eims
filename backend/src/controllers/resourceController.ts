@@ -64,7 +64,7 @@ export const getResources = asyncHandler(async (req: AuthRequest, res: Response)
       orderBy: { name: 'asc' },
       include: {
         monitoringConfig: true,
-        serviceConfig: { select: { url: true, httpMethod: true, expectedStatusCode: true } },
+        serviceConfig: { select: { url: true, serviceType: true, httpMethod: true, expectedStatusCode: true } },
         databaseConfig: { select: { dbType: true, hostname: true, port: true, databaseName: true, username: true } },
         networkConfig: true,
         incidents: { where: { status: { not: 'CLOSED' } }, select: { id: true, status: true, severity: true } },
@@ -96,7 +96,7 @@ export const getResourceById = asyncHandler(async (req: AuthRequest, res: Respon
 export const createWebService = asyncHandler(async (req: AuthRequest, res: Response) => {
   const {
     name, description, category, responsibleName, responsibleEmail, additionalRecipients,
-    criticality, monitoringStatus, teamId, url, httpMethod, expectedStatusCode, requestTimeout,
+    criticality, monitoringStatus, teamId, url, serviceType, httpMethod, expectedStatusCode, requestTimeout,
     customHeaders, authType, authCredentials, expectedResponseText, checkSsl, verifySsl, requestBody, followRedirects,
     interval, retryAttempts, retryInterval, connectionTimeout, monitoringStartTime, monitoringEndTime,
     monitorWeekends, monitorBusinessHours, escalationEmail, escalationAfterMinutes,
@@ -124,6 +124,7 @@ export const createWebService = asyncHandler(async (req: AuthRequest, res: Respo
       serviceConfig: {
         create: {
           url,
+          serviceType: serviceType || 'WEB_SERVICE',
           httpMethod: httpMethod || 'GET',
           expectedStatusCode: expectedStatusCode || 200,
           requestTimeout: requestTimeout || env.MONITORING_DEFAULT_TIMEOUT,
@@ -330,7 +331,7 @@ export const updateResource = asyncHandler(async (req: AuthRequest, res: Respons
     escalationEmail, escalationAfterMinutes,
     criticality, monitoringStatus,
     // Service fields
-    url, httpMethod, expectedStatusCode, requestTimeout, customHeaders, authType, authCredentials,
+    url, serviceType, httpMethod, expectedStatusCode, requestTimeout, customHeaders, authType, authCredentials,
     expectedResponseText, checkSsl, verifySsl, requestBody, followRedirects,
     // DB fields
     hostname, port, databaseName, username, password, connectionTimeout, dbType, extraOptions,
@@ -363,6 +364,7 @@ export const updateResource = asyncHandler(async (req: AuthRequest, res: Respons
       where: { resourceId: id },
       data: {
         url: url || existing.serviceConfig.url,
+        serviceType: serviceType !== undefined ? serviceType : existing.serviceConfig.serviceType,
         httpMethod: httpMethod || existing.serviceConfig.httpMethod,
         expectedStatusCode: expectedStatusCode ?? existing.serviceConfig.expectedStatusCode,
         requestTimeout: requestTimeout ?? existing.serviceConfig.requestTimeout,
